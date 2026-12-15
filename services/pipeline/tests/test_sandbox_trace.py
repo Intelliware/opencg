@@ -429,3 +429,20 @@ def test_an_admin_trace_carries_the_entitlement_step():
     s = _setup(FakeOpa(deny_classifications={CONF}))
     explanation = _of(events(s.ask()), "tool_result")[0]["explanation"]
     assert explanation["funnel"]["entitlement_removed"] == 1
+
+
+@pytest.mark.asyncio
+async def test_chat_labels_nodes_and_records_a_path_without_agent_steps():
+    chat = ScriptedChat(
+        reply(calls=[call("traverse_graph", {"concept_id": "fee"})]),
+        reply(calls=[call("retrieve_for_context", {"query": "amber"})]),
+        reply("Done [F1]."),
+    )
+    evts = await _run(chat, Tools(_traversal("fee", 1, ["fee", "tax"]), _retrieval("a")))
+    first, second = _of(evts, "graph_context")
+    assert [(n["label"], n["first_step"]) for n in first["nodes"]] == [("N1", None), ("N2", None)]
+    assert [(v["kind"], v["label"], v["call_id"], v["step"]) for v in second["path"]] == [
+        ("node", "N1", "c1", None),
+        ("node", "N2", "c1", None),
+        ("fragment", "F1", "c2", None),
+    ]

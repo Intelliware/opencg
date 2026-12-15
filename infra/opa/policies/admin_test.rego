@@ -3,7 +3,7 @@ package opencg.admin_test
 import data.opencg.admin
 import data.opencg.common
 
-read_actions := ["retrieve", "search.vector", "audit.read", "entity.read", "graph.read", "ingestion.read", "sandbox.chat"]
+read_actions := ["retrieve", "search.vector", "audit.read", "entity.read", "graph.read", "ingestion.read", "sandbox.chat", "sandbox.agent"]
 
 write_actions := ["entity.tombstone", "entity.edit", "graph.write", "graph.import", "vocab.write", "ingestion.run", "audit.legal_hold", "audit.replay"]
 
@@ -248,6 +248,20 @@ test_sandbox_narrowed_in_data_denies_readers if {
 		"action": "sandbox.chat",
 	}
 		with data.actions as {"sandbox.chat": ["admin"]}
+	d.allow == false
+	d.reason == "insufficient_role"
+}
+
+test_reader_may_run_the_agent if {
+	decide(["reader"], "sandbox.agent").allow == true
+}
+
+test_agent_is_separate_from_chat if {
+	d := admin.decision with input as {
+		"principal": {"id": "tester", "roles": ["reader"], "tenant": "default", "auth_method": "oidc"},
+		"action": "sandbox.agent",
+	}
+		with data.actions as {"sandbox.chat": ["reader"], "sandbox.agent": ["admin"]}
 	d.allow == false
 	d.reason == "insufficient_role"
 }

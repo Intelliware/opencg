@@ -18,7 +18,14 @@ from typing import Any
 
 TOOLS_FILE_ENV = "OPENCG_MCP_TOOLS_FILE"
 # MCP tool name -> the action OPA is asked about; the tools the sandbox can run.
-TOOL_ACTIONS = {"retrieve_for_context": "retrieve", "traverse_graph": "graph.read"}
+TOOL_ACTIONS = {
+    "retrieve_for_context": "retrieve",
+    "lookup_graph": "graph.read",
+    "traverse_graph": "graph.read",
+}
+# Implemented MCP tools the sandbox never offers. submit_feedback writes usage signals
+# that feed ranking; a test page must not change what retrieval returns for everyone.
+NOT_OFFERED = frozenset({"submit_feedback"})
 _RELATIVE = Path("packages/shared/mcp-tools.json")
 
 

@@ -15,6 +15,10 @@ export interface ContextGraphProps {
   /** Nodes linked to the fragment the user chose; drawn and listed as emphasised. */
   highlightedIds?: ReadonlySet<string>;
   onSelect?: (conceptId: string | null) => void;
+  /** The navigation path's visit numbers per concept, drawn over the nodes and named in the list. */
+  visitNumbers?: ReadonlyMap<string, readonly number[]>;
+  /** False where the note about retrieval adding no graph context would not apply (the Agent page). */
+  retrievalNote?: boolean;
 }
 
 const ROLES: readonly GraphContextRole[] = ["used", "retrieval", "linked"];
@@ -69,7 +73,7 @@ function sentenceCount(n: number, one: string, many: string) {
  * The graph involved in one answer, drawn by role with a keyboard-reachable list
  * of the same nodes beside it (design D15, D16). Concept names are plain text.
  */
-export function ContextGraph({ graph, selectedId = null, highlightedIds, onSelect }: ContextGraphProps) {
+export function ContextGraph({ graph, selectedId = null, highlightedIds, onSelect, visitNumbers, retrievalNote = true }: ContextGraphProps) {
   const [FG, setFG] = useState<React.ComponentType<Record<string, unknown>> | null>(null);
   useEffect(() => {
     let active = true;
@@ -152,8 +156,14 @@ export function ContextGraph({ graph, selectedId = null, highlightedIds, onSelec
       ctx.textBaseline = "top";
       ctx.fillStyle = palette.label;
       ctx.fillText(String(node.name), x, y + r + 3);
+      const visits = visitNumbers?.get(String(node.id));
+      if (visits?.length) {
+        ctx.font = `bold ${Math.max(11 / globalScale, 3)}px ui-sans-serif, system-ui, sans-serif`;
+        ctx.textBaseline = "bottom";
+        ctx.fillText(visits.join(","), x, y - r - 2);
+      }
     },
-    [palette, selectedId, highlightedIds],
+    [palette, selectedId, highlightedIds, visitNumbers],
   );
 
   const retrievalAdded = graph.nodes.some((n) => n.role === "retrieval");
@@ -170,7 +180,7 @@ export function ContextGraph({ graph, selectedId = null, highlightedIds, onSelec
           </li>
         ))}
       </ul>
-      {!retrievalAdded ? (
+      {retrievalNote && !retrievalAdded ? (
         <p className="text-xs text-fg-muted">{"Retrieval doesn't add graph context yet, so nothing here was added by retrieval."}</p>
       ) : null}
 
@@ -242,6 +252,7 @@ export function ContextGraph({ graph, selectedId = null, highlightedIds, onSelec
                 reason={nodeReason(n, graph.nodes)}
                 selected={n.concept_id === selectedId}
                 highlighted={highlightedIds?.has(n.concept_id) ?? false}
+                visits={visitNumbers?.get(n.concept_id)}
                 onSelect={onSelect}
               />
             ))}
@@ -257,8 +268,10 @@ function NodeItem({
   reason,
   selected,
   highlighted,
+  visits,
   onSelect,
 }: {
+  visits?: readonly number[];
   node: GraphContextNode;
   reason: string;
   selected: boolean;
@@ -267,6 +280,7 @@ function NodeItem({
 }) {
   return (
     <li
+      id={node.label ? `node-${node.label}` : undefined}
       data-highlighted={highlighted || undefined}
       data-selected={selected || undefined}
       className={cn("rounded-md border p-2 text-sm", (selected || highlighted) && "border-primary ring-2 ring-primary/40")}
@@ -277,16 +291,18 @@ function NodeItem({
         onClick={() => onSelect?.(selected ? null : node.concept_id)}
         className="block w-full break-words rounded text-left font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
+        {node.label ? <span className="mr-1.5 font-mono text-xs text-fg-muted">{node.label}</span> : null}
         {node.name}
         <span className="sr-only">{`, ${ROLE_LABEL[node.role]}`}</span>
       </button>
       <p className="text-xs text-fg-muted">{reason}</p>
+      {visits?.length ? <p className="text-xs text-fg-muted">{`Visit ${visits.join(", ")} on the path`}</p> : null}
       <Link
         href={`/graph?concept=${encodeURIComponent(node.concept_id)}`}
         className="text-xs text-primary underline underline-offset-2"
-        aria-label={`Open ${node.name} on the graph page`}
       >
         Open on the graph page
+        <span className="sr-only">{` for ${node.name}`}</span>
       </Link>
     </li>
   );

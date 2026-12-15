@@ -570,6 +570,25 @@ Each user can have one question in flight; a second gets `409 sandbox_busy` unti
 
 Cost: a question with four retrievals of 4,000 tokens each sends about 20,000 input tokens to the chat model, a few US cents on Ollama Cloud. Every model call counts in `opencg_tokens_total{stage="sandbox_answer"}` and `opencg_cost_usd_total`, and each question in `opencg_sandbox_turns_total{outcome}` (`answered`, `abstained`, `error`, `rate_limited`). The observability overlay's Requests dashboard has an Answer sandbox row.
 
+### Agent runs
+
+The same page group has an agent: `POST /sandbox/agent` (see [`API.md`](./API.md#agent-runs)) lets the chat model work towards a goal with the same tools, as the signed-in user. It needs the same chat provider as above. The OPA action is `sandbox.agent`, granted to `reader` and `admin` by default in `infra/opa/data/opencg.json`; narrow it the same way as `sandbox.chat`, then run `make opa-revision && make opa-test`.
+
+| Key | Default | Effect |
+|---|---|---|
+| `OPENCG__SANDBOX__AGENT_RUNS_PER_HOUR` | `10` | Runs per user per hour, counted in Valkey; over it the route returns `429` with `Retry-After`. |
+| `OPENCG__SANDBOX__AGENT_MAX_TOOL_CALLS` | `12` | Tool calls per run; accepted up to 24. |
+| `OPENCG__SANDBOX__AGENT_MAX_SECONDS` | `180` | Wall-clock limit for a run. |
+| `OPENCG__SANDBOX__MAX_GOAL_CHARS` | `1000` | Longest goal accepted. |
+| `OPENCG__SANDBOX__MAX_INPUT_CHARS` | `20000` | Longest input accepted. |
+| `OPENCG__SANDBOX__MAX_AGENTS` | `20` | Most downstream agents a request may list; over it the route returns `422 invalid_arguments`. |
+
+The agent simulates an orchestrator: its lookups are real, but its actions for other agents are simulated. A simulated action calls no other system, executes nothing and writes no audit row, and it counts against the tool-call budget. Only the lookups leave audit rows.
+
+A person can have one Chat or Agent request in flight, so a second gets `409 sandbox_busy`.
+
+Cost: at the defaults a run can use up to about 13 model calls (12 tool calls and a final answer), and each call re-sends the growing context, including every earlier retrieval. A run that uses its whole budget is therefore several times the cost of a Chat question. This is an estimate, to be replaced by the figure from the acceptance run. Model calls count in `opencg_tokens_total{stage="sandbox_agent"}` and `opencg_cost_usd_total`, and each run in `opencg_sandbox_agent_runs_total{outcome}`. The Requests dashboard's Answer sandbox row has a panel for runs by outcome. The input is never logged or stored; audit rows use tool `sandbox-agent` with the run's correlation ID.
+
 The pipeline keeps no transcript and logs no question or answer text. What stays is what an MCP client would leave: one audit row per retrieval with tool `sandbox` and the question's correlation ID, access-log rows for denied actions, and metrics.
 
 ## Ingestion

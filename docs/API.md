@@ -75,6 +75,33 @@ A `graph_context` event follows each successful tool call that returned fragment
 
 The exact shapes are in `packages/shared/src/index.ts` (`FragmentExplanation`, `RetrievalFunnel`, `SandboxGraphContextEvent`).
 
+Chat offers `retrieve_for_context`, `traverse_graph` and `lookup_graph`. `graph_context` nodes also carry `label` (`N1`, `N2`, …) and `first_step`, and the event carries a `path` of visits `{order, kind (fragment or node), label, call_id, step}`.
+
+#### Agent runs
+
+`POST /sandbox/agent` simulates the orchestrator agent that would sit outside openCG (action `sandbox.agent`). openCG lookups run for real as the caller; actions for other agents are simulated and never executed. The body is `{goal, input?, agents?}`:
+
+- `goal` is up to 1,000 characters.
+- `input` is optional text or JSON up to 20,000 characters, used for the run only and never stored or written to audit rows.
+- `agents` is an optional list of downstream agents, `{name, description}` with a name of 1 to 80 characters and a description of up to 500. The model receives them as data. More than `max_agents` (20 by default) is a `422` with code `invalid_arguments`.
+
+The model works within a budget of 12 tool calls and 180 seconds by default. It has the three lookup tools plus two sandbox-only tools:
+
+- `simulate_action` takes `agent`, `action`, `inputs`, `rationale` and `context` (the `F#` and `N#` labels it relies on). It executes nothing, calls no other system and writes no audit row, and it counts against the tool-call budget. Its result is `Simulated, not executed: the orchestrator's harness would hand "<action>" to <agent> outside openCG.`
+- `submit_report` ends the run with the report, including `work_items`.
+
+The route streams the events above (`start` with `mode: "agent"` and `agent_limits`, which includes `max_agents`; `model_turn`, `tool_call`, `tool_result`, `graph_context`, `context`, `usage`, `error`) plus three more:
+
+| Event | Data |
+|---|---|
+| `plan` | `revision`, `turn`, `steps` and `reason` for a revision; the agent's own account |
+| `step` | `step`, `call_id`, `tool`, `intent` (or `null`), `dead_end`, `repeat`, `over_budget`, and `simulated` and `agent` (set for a `simulate_action` step) |
+| `report` | `outcome` (`done`, `partial` or `cannot_complete`), `findings` (`text`, `citations`), `work_items`, `gaps`, `next_actions`, `citations` (`label`, `kind`, `target_id`, `title`), `unknown_citations`, `reason` and `budget_reached` |
+
+Each work item is `{id, agent, action, inputs, context, depends_on}`: `context` holds `F#` and `N#` labels, and `depends_on` holds the IDs of other work items. The labels in `context` are resolved into the report's `citations`, and any that match nothing are listed in `unknown_citations`.
+
+For each tool call the order is `tool_call`, `tool_result`, `step`, `graph_context`. If the agent submits no report, the run ends with outcome `cannot_complete` and reason "no report submitted". The lookups write audit rows with tool `sandbox-agent`, all sharing the run's correlation ID. The errors are those of `/sandbox/chat`, with `422` for an over-long goal or input or too many agents.
+
 A tool error, such as invalid arguments, an unknown concept, a denied action or a policy outage, goes back to the model as the tool's result and the loop continues. Before streaming starts, the route can refuse with a JSON body `{"detail": {"code", "message"}}`:
 
 | Status | Code | When |

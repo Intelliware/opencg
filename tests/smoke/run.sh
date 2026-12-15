@@ -674,6 +674,62 @@ assert row["correlation_id"] == sys.argv[1], (row["correlation_id"], sys.argv[1]
 ' "$SANDBOX_CID" || fail "sandbox retrieval audit row missing or not tagged tool=sandbox"
 pass "sandbox answered citing [F1] with an explained retrieval and a graph_context event; its retrieval is audited with tool=sandbox ($SANDBOX_CID)"
 
+say "Agent sandbox: one scripted run against the chat stub"
+AGENT_TRACE="$(acurl -fsS -N -X POST "$PIPELINE_URL/sandbox/agent" \
+  -H 'content-type: application/json' \
+  -d '{"goal":"What is the amber-context protocol?","input":"Smoke input: not stored."}')" \
+  || fail "POST /sandbox/agent failed"
+AGENT_RUN="$(printf '%s' "$AGENT_TRACE" | python3 -c '
+import json, sys
+events = []
+for chunk in sys.stdin.read().split("\n\n"):
+    if chunk.strip():
+        fields = dict(line.split(": ", 1) for line in chunk.splitlines())
+        events.append((fields["event"], json.loads(fields["data"])))
+names = [name for name, _ in events]
+start = events[0][1]
+assert names[0] == "start" and names[-1] == "report", names
+assert start["mode"] == "agent" and start["agent_limits"]["max_tool_calls"] >= 1, start
+# The plan comes before the first tool call; every step has its intent and a tool result.
+assert "plan" in names and names.index("plan") < names.index("tool_call"), names
+plan = [data for name, data in events if name == "plan"][0]
+assert plan["revision"] == 0 and plan["steps"], plan
+steps = [data for name, data in events if name == "step"]
+assert len(steps) == 3 and all(s["intent"] for s in steps), steps
+assert [s["tool"] for s in steps] == ["lookup_graph", "retrieve_for_context", "simulate_action"], steps
+assert not any(s["over_budget"] for s in steps), steps
+# The simulated action is recorded for its downstream agent and executes nothing.
+assert [(s["simulated"], s["agent"]) for s in steps] == [
+    (False, None), (False, None), (True, "smoke-agent")], steps
+simulated = [d for n, d in events if n == "tool_result" and d["tool"] == "simulate_action"]
+assert simulated and simulated[0]["content"].startswith("Simulated, not executed"), simulated
+assert simulated[0]["audit_id"] is None, simulated
+graph = [data for name, data in events if name == "graph_context"]
+assert graph and all("path" in g for g in graph), names
+report = events[-1][1]
+assert report["outcome"] == "done" and report["unknown_citations"] == [], report
+cited = {c["label"]: c for c in report["citations"]}
+results = [data for name, data in events if name == "tool_result" and data["outcome"] == "ok"]
+f1 = [f for r in results for f in r["fragments"] if f["label"] == "F1"]
+assert "F1" in cited and f1 and cited["F1"]["target_id"] == f1[0]["entity_id"], (cited, f1)
+item = report["work_items"][0]
+assert (item["id"], item["agent"], item["context"]) == ("w1", "smoke-agent", ["F1"]), report
+assert not report["unknown_citations"], report
+print(start["correlation_id"], len([r for r in results if r["tool"] == "retrieve_for_context"]))
+')" || fail "agent trace did not end in a report whose F1 resolves, with its plan and steps"
+read -r AGENT_CID AGENT_RETRIEVALS <<<"$AGENT_RUN"
+acurl -fsS "$PIPELINE_URL/audit/search?correlation_id=$AGENT_CID&tool=sandbox-agent&limit=20" | python3 -c '
+import json, sys
+items = json.load(sys.stdin)["items"]
+assert items, "no sandbox-agent audit row for the run"
+assert all(i["tool"] == "sandbox-agent" and i["correlation_id"] == sys.argv[1] for i in items), items
+# The input is data: it appears in no audit row.
+assert "Smoke input" not in json.dumps(items), items
+# One audit row per real openCG call: the simulated action wrote none.
+assert len(items) == int(sys.argv[2]), (len(items), sys.argv[2])
+' "$AGENT_CID" "$AGENT_RETRIEVALS" || fail "agent audit rows missing, not tagged tool=sandbox-agent, or not under one correlation ID"
+pass "agent planned, stepped, simulated one action and reported a work item citing [F1]; its retrieval is audited with tool=sandbox-agent ($AGENT_CID)"
+
 say "Audit search finds the current-run row; a legal hold is placed, recorded and permanent"
 SEARCH_ID="$(acurl -fsS "$PIPELINE_URL/audit/search?correlation_id=smoke-$RUN_ID&tool=retrieve_for_context&limit=5" | python3 -c '
 import json, sys

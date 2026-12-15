@@ -16,10 +16,14 @@ export interface SourceFragmentCardProps {
   reason?: FragmentExplanation | null;
   /** Picks the fragment so the Graph tab can highlight its concepts. */
   onSelect?: () => void;
+  /** Replaces the cited/unused badge's words, for pages where "cited" is not the question. */
+  usageLabels?: { used: string; unused: string };
+  /** More lines under the card, such as what relies on it. */
+  footer?: React.ReactNode;
 }
 
 /** One fragment the model received: where it came from and whether the answer used it. Text is plain. */
-export function SourceFragmentCard({ fragment, cited, highlighted = false, auditId, reason, onSelect }: SourceFragmentCardProps) {
+export function SourceFragmentCard({ fragment, cited, highlighted = false, auditId, reason, onSelect, usageLabels, footer }: SourceFragmentCardProps) {
   return (
     <li
       id={`fragment-${fragment.label}`}
@@ -31,8 +35,9 @@ export function SourceFragmentCard({ fragment, cited, highlighted = false, audit
           {fragment.label}
         </Badge>
         <span className="min-w-0 flex-1 break-words font-medium">{fragment.title || fragment.source_uri}</span>
-        <Badge variant={cited ? "default" : "secondary"}>{cited ? "cited" : "unused"}</Badge>
+        <Badge variant={cited ? "default" : "secondary"}>{cited ? (usageLabels?.used ?? "cited") : (usageLabels?.unused ?? "unused")}</Badge>
       </div>
+      {footer}
       {reason ? <SelectionReason explanation={reason} /> : null}
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs text-fg-muted">
         <dt>Source</dt>

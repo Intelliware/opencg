@@ -520,6 +520,94 @@
       ],
       "title": "Sandbox model tokens",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opencg-prometheus"
+      },
+      "description": "Runs on the admin UI's Agent page: done, partial, cannot_complete, error, or refused by the hourly limit (rate_limited).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 32
+      },
+      "id": 14,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opencg-prometheus"
+          },
+          "expr": "sum by (outcome) (increase(opencg_sandbox_agent_runs_total[$__rate_interval]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Agent runs by outcome",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "opencg-prometheus"
+      },
+      "description": "Chat-model tokens spent by sandbox agent runs (stage sandbox_agent); the tool calls they make count under their own stages.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 32
+      },
+      "id": 15,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "opencg-prometheus"
+          },
+          "expr": "sum by (model, direction) (rate(opencg_tokens_total{stage=\"sandbox_agent\"}[$__rate_interval]))",
+          "legendFormat": "{{model}} {{direction}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Agent model tokens",
+      "type": "timeseries"
     }
   ],
   "refresh": "30s",

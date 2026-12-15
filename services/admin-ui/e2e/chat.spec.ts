@@ -4,13 +4,21 @@ import type { Page } from "@playwright/test";
 
 import { BOB_STATE, TEST_AUTH_MODE } from "./env";
 import { expect, test } from "./fixtures";
+import { submitWhenFree } from "./sandbox-busy";
 
 const QUESTION = "What does the amber-context protocol do?";
 
 async function ask(page: Page, question: string) {
-  await page.getByLabel("Your question").fill(question);
-  await page.getByRole("button", { name: "Ask", exact: true }).click();
-  await expect(page.getByTestId("answer-text")).toContainText("amber-context protocol");
+  const answer = page.getByTestId("answer-text");
+  await submitWhenFree(
+    page,
+    async () => {
+      await page.getByLabel("Your question").fill(question);
+      await page.getByRole("button", { name: "Ask", exact: true }).click();
+    },
+    answer,
+  );
+  await expect(answer).toContainText("amber-context protocol");
 }
 
 async function expectInspectable(page: Page) {
@@ -52,7 +60,7 @@ async function expectGraphTab(page: Page) {
   await expect(legend.getByText("Linked to your sources (not used to build this answer)")).toBeVisible();
   await expect(page.getByText(/Retrieval doesn't add graph context yet/)).toBeVisible();
   // Which concepts exist depends on what the run's packs extracted; each listed one must link to the graph page.
-  for (const link of await page.getByRole("link", { name: /on the graph page$/ }).all()) {
+  for (const link of await page.getByRole("link", { name: /^Open on the graph page/ }).all()) {
     await expect(link).toHaveAttribute("href", /^\/graph\?concept=.+/);
   }
 }
@@ -60,7 +68,7 @@ async function expectGraphTab(page: Page) {
 test.describe("as alice", () => {
   test("the Test section's Chat link opens the page, and a question is answered with a citation", async ({ page }) => {
     await page.goto("/");
-    await expect(page.locator("aside").getByRole("list", { name: "Test" }).getByRole("link")).toHaveText(["Chat"]);
+    await expect(page.locator("aside").getByRole("list", { name: "Test" }).getByRole("link")).toHaveText(["Chat", "Agent"]);
     await expect(page.locator("aside").getByRole("list", { name: "Explore" }).getByRole("link", { name: "Ask" })).toHaveCount(0);
     await page.locator("aside").getByRole("link", { name: "Chat", exact: true }).click();
     await expect(page).toHaveURL(/\/chat$/);

@@ -889,6 +889,36 @@ def test_routing_rejects_control_chars_and_whitespace_in_url(bad_url):
         )
 
 
+def test_agent_sandbox_defaults_env_overrides_and_bounds(tmp_path, monkeypatch):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("tenant: acme\n")
+    sandbox = load_config(cfg_file).sandbox
+    assert (sandbox.agent_runs_per_hour, sandbox.agent_max_tool_calls) == (10, 12)
+    assert sandbox.max_agents == 20
+    assert (sandbox.agent_max_seconds, sandbox.max_goal_chars, sandbox.max_input_chars) == (
+        180,
+        1000,
+        20000,
+    )
+    monkeypatch.setenv("OPENCG__SANDBOX__AGENT_RUNS_PER_HOUR", "3")
+    monkeypatch.setenv("OPENCG__SANDBOX__AGENT_MAX_TOOL_CALLS", "24")
+    monkeypatch.setenv("OPENCG__SANDBOX__AGENT_MAX_SECONDS", "60")
+    monkeypatch.setenv("OPENCG__SANDBOX__MAX_GOAL_CHARS", "200")
+    monkeypatch.setenv("OPENCG__SANDBOX__MAX_INPUT_CHARS", "500")
+    monkeypatch.setenv("OPENCG__SANDBOX__MAX_AGENTS", "5")
+    sandbox = load_config(cfg_file).sandbox
+    assert sandbox.max_agents == 5
+    assert (sandbox.agent_runs_per_hour, sandbox.agent_max_tool_calls) == (3, 24)
+    assert (sandbox.agent_max_seconds, sandbox.max_goal_chars, sandbox.max_input_chars) == (
+        60,
+        200,
+        500,
+    )
+    monkeypatch.setenv("OPENCG__SANDBOX__AGENT_MAX_TOOL_CALLS", "25")
+    with pytest.raises(ValidationError):
+        load_config(cfg_file)
+
+
 def test_run_retention_defaults_to_ninety_days(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENCG_CONFIG", str(tmp_path / "missing.yaml"))
     assert load_config().ingestion.runs.retention_days == 90

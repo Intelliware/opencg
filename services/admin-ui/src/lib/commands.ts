@@ -1,4 +1,5 @@
 import {
+  Bot,
   GitBranch,
   Keyboard,
   MessageSquareText,
@@ -88,6 +89,14 @@ export const COMMANDS: Command[] = [
     keywords: ["chat", "sandbox", "answer", "model", "why"],
     icon: MessageSquareText,
     href: "/chat",
+  },
+  {
+    id: "run-agent",
+    title: "Run an agent",
+    group: "Actions",
+    keywords: ["agent", "goal", "navigate", "plan", "steps", "sandbox"],
+    icon: Bot,
+    href: "/agent",
   },
   {
     id: "start-ingestion",

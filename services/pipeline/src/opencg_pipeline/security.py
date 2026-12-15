@@ -60,6 +60,7 @@ STATE_CHANGING = frozenset(
 ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/retrieve"): "retrieve",
     ("POST", "/sandbox/chat"): "sandbox.chat",
+    ("POST", "/sandbox/agent"): "sandbox.agent",
     ("GET", "/audit/recent"): "audit.read",
     ("GET", "/audit/{audit_id}"): "audit.read",
     ("GET", "/audit/search"): "audit.search",

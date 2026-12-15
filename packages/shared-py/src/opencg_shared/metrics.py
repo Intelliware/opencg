@@ -29,6 +29,7 @@ The standard metric set (see the `observability` capability):
   opencg_policy_unavailable_total{service,action}
   opencg_retrieval_profile_mismatch_total{tenant}
   opencg_sandbox_turns_total{outcome}
+  opencg_sandbox_agent_runs_total{outcome}
   opencg_retrieval_superseded_total{tenant,action}
   opencg_retrieval_coverage_total{tenant,level}
   opencg_structured_routing_total{tenant,outcome}
@@ -389,6 +390,14 @@ SANDBOX_TURNS = Counter(
 )
 
 
+SANDBOX_AGENT_RUNS = Counter(
+    "opencg_sandbox_agent_runs_total",
+    "Agent sandbox runs by outcome (done, partial, cannot_complete, error, rate_limited).",
+    labelnames=("outcome",),
+    registry=REGISTRY,
+)
+
+
 def record_audit_replay(mode: str, outcome: str) -> None:
     AUDIT_REPLAYS.labels(mode=mode, outcome=outcome).inc()
 
@@ -413,6 +422,10 @@ INTENT_CLASSIFICATIONS = Counter(
 
 def record_sandbox_turn(outcome: str) -> None:
     SANDBOX_TURNS.labels(outcome=outcome).inc()
+
+
+def record_sandbox_agent_run(outcome: str) -> None:
+    SANDBOX_AGENT_RUNS.labels(outcome=outcome).inc()
 
 
 STRUCTURED_ROUTING = Counter(

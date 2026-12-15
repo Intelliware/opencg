@@ -22,6 +22,11 @@ export const PAGES = {
     description:
       "Ask a question and see exactly what the model was given: the tools it called, the context it read and the fragments it cited.",
   },
+  agent: {
+    title: "Agent",
+    description:
+      "Give an agent a goal and some input, then watch it plan, search the catalogue and the graph, and report what it found.",
+  },
   entities: { title: "Entities" },
   queries: {
     title: "Queries",

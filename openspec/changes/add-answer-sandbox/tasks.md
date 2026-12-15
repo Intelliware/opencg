@@ -2,7 +2,7 @@
 
 - [x] 1.1 Add the `add-answer-sandbox` roadmap item to the Next band with Status `proposed` and Owner `emphilip`, in this pull request; `make check-roadmap` passes.
 - [x] 1.2 Once the owner approves, set the item to `in-progress`; `make check-roadmap` passes. Approved 2026-12-11 (owner: "approved on all"); each open question in design.md takes the default the design states.
-- [ ] 1.3 Probe the configured chat model's `/api/show` capabilities on Ollama Cloud and record whether `gemma4:31b` reports `thinking` (design D7, open question).
+- [x] 1.3 Probe the configured chat model's `/api/show` capabilities on Ollama Cloud and record whether `gemma4:31b` reports `thinking` (design D7, open question). (Done 2026-12-14: Ollama Cloud `/api/show` for `gemma4:31b` reports capabilities `completion`, `thinking`, `tools` and `vision`, context length 262,144. A live sandbox question on the verification stack requested reasoning (`reasoning_requested: true`), got reasoning text on both turns, and the model called `retrieve_for_context`.)
 - [x] 1.4 Before phase 6, confirm `redesign-admin-ui` (PR #19) is merged: `PageHeader`, `src/lib/nav.ts`, `src/lib/commands.ts` and the accessibility gates exist on the base. If #19 was abandoned, stop and revise this change through OpenSpec (D12).
 
 ## 2. One tool list
@@ -51,7 +51,7 @@
 
 ## 8. Verification and acceptance
 
-- [ ] 8.1 `make ci-static`, `make smoke` and `make e2e` pass.
+- [x] 8.1 `make ci-static`, `make smoke` and `make e2e` pass. (Done 2026-12-14 on an isolated stack built from add-agent-sandbox (compose project opencg-agentsb): `make ci-static` green; `make smoke` passed in oidc and none modes, including the sandbox chat and agent checks; `make e2e` 136 passed, 2 skipped (oidc) and 121 passed, 17 skipped (none); full `make hydration-stress` passed, 2,520 loads including /chat and /agent, no hydration or console errors.)
 - [ ] 8.2 Fidelity (D13): for 10 demo questions, Sources equals `/retrieve`'s fragments for the same query and identity, and the audit rows match.
 - [ ] 8.3 Entitlement (D13): 10 questions as `demo-reader` near confidential topics; no confidential fragment in any event.
 - [ ] 8.4 Grounding display: every `[Fn]` across the runs resolves or is listed as unknown.
@@ -71,7 +71,7 @@ Sections 9 to 15 are the Test section, the Graph tab and the selection reasons, 
 - [x] 9.5 Test that `POST /retrieve` and the MCP `retrieve_for_context` result carry no explanation field (`test_post_retrieve_has_no_explanation_and_does_not_ask_for_one` and a `toolResult` vitest in `services/mcp-server`)
 ## 10. Trace additions: explanations and graph context
 
-- [ ] 10.1 Add `RetrievalExplanation` and `GraphContext` wire types to `packages/shared` and `opencg_shared/types.py`; verify with the existing type parity tests
+- [x] 10.1 Add `RetrievalExplanation` and `GraphContext` wire types to `packages/shared` and `opencg_shared/types.py`; verify with the existing type parity tests (Done by the parent agent: the types in both packages, with the shared build and Python import checked.)
 - [x] 10.2 Have the sandbox tool runner request the explanation, attach it to the `tool_result` event by fragment label, and keep it out of the model's tool result and the `context` event; verify with a scripted fake chat client test (`test_sandbox_trace.py`: scripted chat, explanation keyed by label in `tool_result` only, absent from `content`, `context` events and the model's messages)
 - [x] 10.3 Build `graph_context` after each tool call: `used` from `traverse_graph` results (call ID, start, depth), `linked` from concepts with evidence in the fragments' entities plus confirmed edges between included nodes, all through `graph/entitlement.py`; verify with unit tests for each role (`concepts_by_evidence` store query plus `entitle_graph`; `test_graph_context_follows_each_tool_result_and_is_cumulative` and the route tests)
 - [x] 10.4 Cap the event at 40 nodes and 80 edges in role order with a left-out count; verify with a 120-concept fixture (`test_120_linked_concepts_are_capped_at_40_with_the_rest_counted`, `test_used_nodes_come_first_and_edges_are_capped_at_80`)
@@ -82,7 +82,7 @@ Sections 9 to 15 are the Test section, the Graph tab and the selection reasons, 
 
 - [x] 11.1 Move the page from `src/app/sandbox/` to `src/app/chat/` with the title "Chat"; add a permanent redirect from `/sandbox` to `/chat`; verify with a route test (`next.config.mjs` permanent redirect; `src/app/chat/redirect.test.ts` asserts it; `next build` lists `/chat` and no `/sandbox` page)
 - [x] 11.2 Add the Test group after Operate in `nav.ts` with Chat (`/chat`, `goKey: "t"`), remove the sandbox entry from Explore, and point the "Ask a question" palette command at `/chat`; verify with the nav, shortcut and command tests (nav, command and shortcut vitests plus `Sidebar.test.tsx` updated and passing; the `shortcuts-docs` test still fails until `docs/ADMIN_UI.md`'s shortcut table lists `G T` Chat, which is task 14.1)
-- [x] 11.3 Update `e2e/routes.ts` and the hydration-stress route list for `/chat`; verify with `make e2e` (routes and hydration-stress list updated, `e2e/chat.spec.ts` written, e2e typechecks; `make e2e` and `make hydration-stress` are pending the live stack)
+- [x] 11.3 Update `e2e/routes.ts` and the hydration-stress route list for `/chat`; verify with `make e2e` (routes and hydration-stress list updated, `e2e/chat.spec.ts` written, e2e typechecks; `make e2e` and `make hydration-stress` are pending the live stack) (`make e2e` and `make hydration-stress` since passed: Done 2026-12-14 on an isolated stack built from add-agent-sandbox (compose project opencg-agentsb): `make ci-static` green; `make smoke` passed in oidc and none modes, including the sandbox chat and agent checks; `make e2e` 136 passed, 2 skipped (oidc) and 121 passed, 17 skipped (none); full `make hydration-stress` passed, 2,520 loads including /chat and /agent, no hydration or console errors.)
 
 ## 12. Graph tab
 
@@ -104,8 +104,8 @@ Sections 9 to 15 are the Test section, the Graph tab and the selection reasons, 
 
 ## 15. Verify the Chat additions
 
-- [ ] 15.1 e2e as `alice` and `bob` on the demo packs: the Test section, the Graph tab's roles and list, a reason under each source, the funnel, no entitlement step for `bob`, and no confidential-only concept in `bob`'s graph; verify with `make e2e`
-- [ ] 15.2 `make ci-static`, pipeline and admin UI tests, `make smoke` in both auth modes and the full `make hydration-stress` pass
+- [x] 15.1 e2e as `alice` and `bob` on the demo packs: the Test section, the Graph tab's roles and list, a reason under each source, the funnel, no entitlement step for `bob`, and no confidential-only concept in `bob`'s graph; verify with `make e2e` (Done against the smoke fixture rather than the demo packs, which the e2e suite seeds: Done 2026-12-14 on an isolated stack built from add-agent-sandbox (compose project opencg-agentsb): `make ci-static` green; `make smoke` passed in oidc and none modes, including the sandbox chat and agent checks; `make e2e` 136 passed, 2 skipped (oidc) and 121 passed, 17 skipped (none); full `make hydration-stress` passed, 2,520 loads including /chat and /agent, no hydration or console errors.)
+- [x] 15.2 `make ci-static`, pipeline and admin UI tests, `make smoke` in both auth modes and the full `make hydration-stress` pass (Done 2026-12-14 on an isolated stack built from add-agent-sandbox (compose project opencg-agentsb): `make ci-static` green; `make smoke` passed in oidc and none modes, including the sandbox chat and agent checks; `make e2e` 136 passed, 2 skipped (oidc) and 121 passed, 17 skipped (none); full `make hydration-stress` passed, 2,520 loads including /chat and /agent, no hydration or console errors.)
 - [ ] 15.3 The owner walks through the Chat page in both themes and at phone width and accepts it, or the findings are fixed or moved to a roadmap item
 
 ## 16. Archive

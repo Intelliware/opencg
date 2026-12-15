@@ -446,9 +446,10 @@ usage:
     window_days: 90         # only each rater's latest rating inside this window counts
     min_raters: 3           # distinct raters before an entity gets a score
 
-# Answer sandbox: the admin UI's Ask page (POST /sandbox/chat). Uses
-# providers.chat; without a configured chat provider it answers 503.
-# Limits are per principal; the action `sandbox.chat` is granted in OPA data.
+# Answer sandbox: the admin UI's Chat page (POST /sandbox/chat) and Agent page
+# (POST /sandbox/agent). Both use providers.chat; without a configured chat
+# provider they answer 503. Limits are per principal; the actions `sandbox.chat`
+# and `sandbox.agent` are granted in OPA data.
 sandbox:
   enabled: true
   turns_per_hour: 30
@@ -456,3 +457,11 @@ sandbox:
   max_history_turns: 6
   max_question_chars: 2000
   max_history_chars: 20000
+  # The Agent page (POST /sandbox/agent, action `sandbox.agent`): a run costs several
+  # questions' worth of tokens, so its limits are separate.
+  agent_runs_per_hour: 10
+  agent_max_tool_calls: 12   # at most 24; submit_report is free
+  agent_max_seconds: 180
+  max_goal_chars: 1000
+  max_input_chars: 20000
+  max_agents: 20            # downstream agents a run may list

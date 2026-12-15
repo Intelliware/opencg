@@ -25,7 +25,7 @@ describe("ContextGraph", () => {
     expect(linked.getAllByRole("listitem")).toHaveLength(5);
     expect(linked.getByText("Supported by F2 and F5")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Added by retrieval" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Open Wire transfer on the graph page" })).toHaveAttribute("href", "/graph?concept=c-wire");
+    expect(screen.getByRole("link", { name: "Open on the graph page for Wire transfer" })).toHaveAttribute("href", "/graph?concept=c-wire");
   });
 
   it("says retrieval doesn't add graph context yet when no node has that role", () => {
