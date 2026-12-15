@@ -47,7 +47,7 @@ The policy MUST first deny with `reason = "tenant_mismatch"` a candidate whose `
 
 ### Requirement: What the access audit log records
 
-A row SHALL be written to `access_audit_log` for every `deny` and for every `allow` of a state-changing action (`entity.tombstone`, `graph.write`, `vocab.write`, `ingestion.run`), in the same transaction as the action when the action writes to Postgres. Any other allow row MUST be written before the response is sent, so a failed write fails the request. Allowed reads and authentication failures MUST NOT be written; a `tenant_unknown` or `vocab_deployment_only` refusal is a deny and MUST be.
+A row SHALL be written to `access_audit_log` for every `deny` and for every `allow` of a state-changing action (`entity.tombstone`, `graph.write`, `vocab.write`, `ingestion.run`, `audit.legal_hold`), in the same transaction as the action when the action writes to Postgres. Any other allow row MUST be written before the response is sent, so a failed write fails the request instead of returning success. Allowed reads and authentication failures MUST NOT be written; a `tenant_unknown` or `vocab_deployment_only` refusal is a deny and MUST be.
 
 #### Scenario: Denied tombstone is recorded
 
@@ -69,6 +69,11 @@ A row SHALL be written to `access_audit_log` for every `deny` and for every `all
 
 - **WHEN** a reader lists entities, and separately a client sends an expired token
 - **THEN** no `access_audit_log` row is written for either request
+
+#### Scenario: Allowed legal hold is recorded
+
+- **WHEN** an admin places a legal hold on an audit row
+- **THEN** an `access_audit_log` row records `action = "audit.legal_hold"` and `decision = "allow"`, written in the hold's transaction
 
 #### Scenario: Unlisted tenant is recorded as a deny
 

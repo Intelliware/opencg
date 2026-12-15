@@ -368,3 +368,22 @@ def test_graph_entitle_span_carries_the_entity_count_and_decision_latency():
     assert span.attributes["tool"] == "graph.traverse"
     assert span.attributes["entities"] == 40
     assert span.attributes["decision_latency_ms"] >= 0
+
+
+def test_entity_revision_reads_loaded_entities_and_treats_null_classification_as_empty():
+    view = GraphView(
+        heads={},
+        sources=[],
+        evidence=[],
+        entitlement=Entitlement(frozenset({"e1"})),
+        ontology={
+            "entities": {
+                "e1": {"content_hash": "h1", "classification": "internal"},
+                "e2": {"content_hash": "h2", "classification": None},
+            }
+        },
+    )
+    assert view.entity_allowed("e1") and not view.entity_allowed("e2")
+    assert view.entity_revision("e1") == ("h1", "internal")
+    assert view.entity_revision("e2") == ("h2", "")
+    assert view.entity_revision("gone") is None

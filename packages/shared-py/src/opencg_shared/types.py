@@ -28,6 +28,25 @@ class RetrievalRequest(BaseModel):
     include_superseded: bool = Field(default=False, strict=True)
 
 
+FeedbackRating = Literal["useful", "partially_useful", "not_useful"]
+
+
+class FeedbackRequest(BaseModel):
+    """POST /feedback (add-usage-feedback). `entity_ids` omitted rates every fragment returned."""
+
+    correlation_id: str
+    identity: IdentityContext
+    rating: FeedbackRating
+    entity_ids: list[str] | None = Field(default=None, min_length=1, max_length=200)
+    notes: str | None = Field(default=None, max_length=1000)
+    channel: Literal["mcp", "sandbox", "api"] = "mcp"
+
+
+class FeedbackResponse(BaseModel):
+    feedback_id: str
+    rated_entity_ids: list[str]
+
+
 class FragmentVersion(BaseModel):
     """Which version of its document a fragment comes from. Every field but `status`
     is the document's own front matter; `status` is what the catalogue holds."""
@@ -135,6 +154,17 @@ class CoverageTerm(BaseModel):
     # fragments contain it (title or text).
     term: str
     fragments: int
+
+
+class RetrievalPlan(BaseModel):
+    """How one query is retrieved (add-intent-classifier): fusion weights per leg
+    (0 skips the leg), preferred sources (a soft boost) and an advisory graph depth.
+    The defaults are today's retrieval. Pipeline-internal, not on the wire."""
+
+    dense: float = 1.0
+    keyword: float = 1.0
+    sources: list[str] = []
+    graph_depth: int = 0
 
 
 class Coverage(BaseModel):
@@ -353,6 +383,41 @@ class VectorSearchResponse(BaseModel):
     usage: UsageEnvelope | None = None
 
 
+# --- Admin: vector projection (add-vector-projection) ----------------------
+
+
+class VectorProjectionRequest(BaseModel):
+    query: str = Field(min_length=1)
+    top_k: int = Field(default=50, ge=1, le=100)
+    filters: dict[str, Any] | None = None
+
+
+class VectorProjectionPoint(VectorSearchHit):
+    """A vector hit with its place on the map; `rank` is its 1-based list position."""
+
+    parent_entity_id: str | None = None
+    chunk_index: int | None = None
+    rank: int
+    x: float
+    y: float
+
+
+class VectorProjectionQueryPoint(BaseModel):
+    x: float
+    y: float
+
+
+class VectorProjectionResponse(BaseModel):
+    method: Literal["umap", "pca", "none"]
+    query_point: VectorProjectionQueryPoint
+    points: list[VectorProjectionPoint]
+    model: str
+    provider: str
+    tokens_in: int
+    cost_usd: float | None = None
+    usage: UsageEnvelope | None = None
+
+
 # --- Admin: ingestion ------------------------------------------------------
 
 
@@ -385,7 +450,7 @@ class ConnectorStatus(BaseModel):
     sources: list[SourceStatus] = Field(default_factory=list)
 
 
-IngestionRunStatus = Literal["queued", "running", "succeeded", "failed"]
+IngestionRunStatus = Literal["queued", "running", "succeeded", "failed", "interrupted"]
 IngestionRunTrigger = Literal["manual", "schedule", "retry"]
 
 
@@ -415,6 +480,14 @@ class IngestionRun(BaseModel):
     concepts_kinded: int | None = None
 
 
+class IngestionRunPage(BaseModel):
+    """One page of run history, newest first (add-durable-ingestion-runs D6)."""
+
+    runs: list[IngestionRun]
+    # Opaque cursor for the next page; None on the last page.
+    next_before: str | None = None
+
+
 # --- Knowledge graph ------------------------------------------------------
 
 
@@ -440,6 +513,8 @@ class ConceptListItem(BaseModel):
     symbol_kind: str | None = None
     # The concept's kind as this caller may see it; None when unkinded or hidden.
     kind_id: str | None = None
+    # The caller's view community (add-graph-communities, D6); None on list routes.
+    community_id: str | None = None
     updated_at: datetime
     tombstoned_at: datetime | None = None
 
@@ -472,9 +547,36 @@ class Neighbour(BaseModel):
     evidence_entity_ids: list[str] = Field(default_factory=list)
 
 
+class CommunitySummaryRef(BaseModel):
+    """A view community as a legend or detail panel names it (add-graph-communities, D10)."""
+
+    id: str
+    label: str
+    size: int
+
+
+class Community(BaseModel):
+    id: str
+    label: str
+    size: int
+    member_ids: list[str] = Field(default_factory=list)
+    summary: str | None = None
+
+
+class CommunityRun(BaseModel):
+    finished_at: datetime
+
+
+class CommunityListResponse(BaseModel):
+    items: list[Community] = Field(default_factory=list)
+    has_more: bool = False
+    run: CommunityRun | None = None
+
+
 class ConceptDetail(Concept):
     neighbours_confirmed: list[Neighbour] = Field(default_factory=list)
     neighbours_candidate: list[Neighbour] = Field(default_factory=list)
+    community: CommunitySummaryRef | None = None
 
 
 class TraverseRequest(BaseModel):
@@ -488,6 +590,16 @@ class TraverseRequest(BaseModel):
 class TraverseResponse(BaseModel):
     nodes: list[ConceptListItem] = Field(default_factory=list)
     edges: list[RelationshipEdge] = Field(default_factory=list)
+    communities: list[CommunitySummaryRef] = Field(default_factory=list)
+
+
+class ConceptCommunity(Community):
+    nodes: list[ConceptListItem] = Field(default_factory=list)
+    edges: list[RelationshipEdge] = Field(default_factory=list)
+
+
+class ConceptCommunityResponse(BaseModel):
+    community: ConceptCommunity | None = None
 
 
 class LookupDocumentRef(BaseModel):
@@ -557,6 +669,390 @@ class GraphAuditRow(BaseModel):
     reason: str | None = None
     before: dict[str, object] | None = None
     after: dict[str, object] | None = None
+
+
+# --- Audit replay ----------------------------------------------------------
+
+ReplayMode = Literal["reconstruct", "rerun"]
+ReplayOutcome = Literal["verified", "same", "diverged", "unverifiable"]
+
+
+class AuditReplayRequest(BaseModel):
+    mode: ReplayMode = "reconstruct"
+
+
+class ReplayedFragment(BaseModel):
+    entity_id: str
+    text_sha256: str | None = None
+    decision: str
+    score: float | None = None
+    text: str | None = None
+    title: str | None = None
+    source_uri: str | None = None
+    text_withheld: bool = False
+
+
+class RankMove(BaseModel):
+    entity_id: str
+    before: int
+    after: int
+
+
+class DecisionChange(BaseModel):
+    entity_id: str
+    before_decision: str | None = None
+    before_reason: str | None = None
+    after_decision: str | None = None
+    after_reason: str | None = None
+
+
+class TextChange(BaseModel):
+    entity_id: str
+    before_sha256: str
+    after_sha256: str
+
+
+class ReplayDiff(BaseModel):
+    fingerprint: dict[str, str | None]
+    added: list[str] = Field(default_factory=list)
+    removed: list[str] = Field(default_factory=list)
+    moved: list[RankMove] = Field(default_factory=list)
+    decision_changes: list[DecisionChange] = Field(default_factory=list)
+    text_changes: list[TextChange] = Field(default_factory=list)
+    settings: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    policy_revisions: dict[str, str | None] = Field(default_factory=dict)
+
+
+class AuditReplayResponse(BaseModel):
+    replay_id: int
+    audit_id: int
+    mode: ReplayMode
+    outcome: ReplayOutcome
+    recorded_context_hash: str
+    recomputed_context_hash: str | None = None
+    fragments: list[ReplayedFragment] = Field(default_factory=list)
+    diff: ReplayDiff | None = None
+
+
+# --- Answer sandbox (add-answer-sandbox, design D6) ------------------------
+# `POST /sandbox/chat` takes a SandboxChatRequest and streams server-sent
+# events; each event's `event:` line names it and its `data:` line is the
+# matching model below as JSON.
+
+SandboxBlockKind = Literal["system", "history", "question", "assistant", "tool_result"]
+SandboxEventName = Literal[
+    "start",
+    "model_turn",
+    "tool_call",
+    "tool_result",
+    "graph_context",
+    "plan",
+    "step",
+    "report",
+    "context",
+    "answer",
+    "usage",
+    "error",
+]
+
+
+class SandboxHistoryTurn(BaseModel):
+    question: str
+    answer: str
+
+
+class SandboxChatRequest(BaseModel):
+    question: str = Field(min_length=1)
+    history: list[SandboxHistoryTurn] = Field(default_factory=list)
+
+
+class SandboxLimits(BaseModel):
+    max_tool_calls: int
+    max_history_turns: int
+    max_question_chars: int
+    turns_per_hour: int
+
+
+class SandboxAgentLimits(BaseModel):
+    max_tool_calls: int
+    max_seconds: int
+    runs_per_hour: int
+    max_goal_chars: int
+    max_input_chars: int
+    max_agents: int = 20
+
+
+class SandboxAgentSpec(BaseModel):
+    """A downstream agent the simulated orchestrator may plan work for (D11)."""
+
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=500)
+
+
+class SandboxAgentRequest(BaseModel):
+    """`POST /sandbox/agent` (add-agent-sandbox); `input` and `agents` are data, never instructions."""
+
+    goal: str = Field(min_length=1)
+    input: str | None = None
+    agents: list[SandboxAgentSpec] = Field(default_factory=list)
+
+
+class SandboxStartEvent(BaseModel):
+    correlation_id: str
+    model: str
+    provider: str
+    prompt_version: str
+    # True when the model reports the `thinking` capability and reasoning text is requested.
+    reasoning_requested: bool
+    tools: list[str]
+    limits: SandboxLimits
+    mode: Literal["chat", "agent"] = "chat"
+    agent_limits: SandboxAgentLimits | None = None
+
+
+class SandboxToolCallRef(BaseModel):
+    call_id: str
+    tool: str
+
+
+class SandboxModelTurnEvent(BaseModel):
+    turn: int
+    text: str
+    # The model's own account, when the provider returns one; never generated by openCG.
+    reasoning: str | None = None
+    tool_calls: list[SandboxToolCallRef] = Field(default_factory=list)
+    tools_offered: bool
+    stop_reason: str | None = None
+    tokens_in: int
+    tokens_out: int
+    latency_ms: int
+    cost_usd: float | None = None
+
+
+class SandboxToolCallEvent(BaseModel):
+    call_id: str
+    turn: int
+    tool: str
+    arguments: dict[str, Any] | None = None
+    # Set when the provider's arguments were not a JSON object.
+    raw_arguments: str | None = None
+
+
+class SandboxFragment(ContextFragment):
+    label: str
+
+
+class FragmentExplanation(BaseModel):
+    """Why retrieval returned one fragment (add-answer-sandbox D17).
+
+    Ranks count only candidates the caller may read (D18), from 1.
+    """
+
+    label: str
+    entity_id: str
+    final_rank: int
+    dense_rank: int | None = None
+    dense_score: float | None = None
+    lexical_rank: int | None = None
+    lexical_score: float | None = None
+    fused_score: float
+    rerank_score: float | None = None
+    # True when a newer version of this document replaced an older one in the result.
+    replaced_superseded: bool = False
+    tokens: int
+
+
+class RetrievalFunnel(BaseModel):
+    """Candidates through each retrieval stage, counted over what the caller may read."""
+
+    dense: int
+    lexical: int
+    fused: int
+    # Only for callers allowed `audit.search`; None otherwise.
+    entitlement_removed: int | None = None
+    superseded_removed: int = 0
+    beyond_top_k: int = 0
+    rerank_cut: int = 0
+    # Dropped by compression as a near-duplicate of a kept fragment.
+    duplicate_removed: int = 0
+    budget_cut: int = 0
+    budget_cut_titles: list[str] = Field(default_factory=list)
+    returned: int
+
+
+class RetrievalExplanation(BaseModel):
+    fragments: list[FragmentExplanation]
+    funnel: RetrievalFunnel
+
+
+GraphContextRole = Literal["used", "retrieval", "linked"]
+
+
+class GraphContextNode(BaseModel):
+    concept_id: str
+    name: str
+    kind: str | None = None
+    role: GraphContextRole
+    # N1, N2, ... in the order the question or run first reached the node.
+    label: str | None = None
+    # The agent step at which the node was first reached (agent runs only).
+    first_step: int | None = None
+    # used: the traverse_graph call that returned it, its start concept and depth.
+    call_id: str | None = None
+    start_concept_id: str | None = None
+    depth: int | None = None
+    # retrieval: the stage that added it.
+    stage: str | None = None
+    # linked: the labels of the fragments whose entities are its evidence.
+    fragments: list[str] = Field(default_factory=list)
+
+
+class GraphContextEdge(BaseModel):
+    edge_id: str
+    source: str
+    target: str
+    type: str
+    role: GraphContextRole
+    confirmed: bool
+
+
+class GraphPathVisit(BaseModel):
+    """One visit on the navigation path: a fragment or a graph node, in tool-call order."""
+
+    order: int
+    kind: Literal["fragment", "node"]
+    label: str
+    call_id: str
+    step: int | None = None
+
+
+class SandboxGraphContextEvent(BaseModel):
+    """The graph involved in the question so far (D15); capped at 40 nodes and 80 edges."""
+
+    nodes: list[GraphContextNode]
+    edges: list[GraphContextEdge]
+    omitted_nodes: int = 0
+    omitted_edges: int = 0
+    path: list[GraphPathVisit] = Field(default_factory=list)
+
+
+# --- Agent sandbox (add-agent-sandbox) -------------------------------------
+# The agent's plan, intents and report are its own words, never generated by openCG.
+
+
+class SandboxPlanEvent(BaseModel):
+    revision: int
+    turn: int
+    steps: list[str]
+    # The agent's stated reason for a revision; None for revision 0.
+    reason: str | None = None
+
+
+class SandboxStepEvent(BaseModel):
+    step: int
+    call_id: str
+    tool: str
+    # None when the agent called the tool without stating an intent.
+    intent: str | None = None
+    dead_end: bool = False
+    repeat: bool = False
+    over_budget: bool = False
+    # A simulate_action call: recorded, never executed (D11).
+    simulated: bool = False
+    # The downstream agent a simulated action is for.
+    agent: str | None = None
+
+
+class SandboxReportFinding(BaseModel):
+    text: str
+    citations: list[str] = Field(default_factory=list)
+
+
+class SandboxReportCitation(BaseModel):
+    label: str
+    kind: Literal["fragment", "node"]
+    # The fragment's entity, or the node's concept.
+    target_id: str
+    title: str | None = None
+
+
+class SandboxWorkItem(BaseModel):
+    """One piece of work the orchestrator would hand to a downstream agent (D11)."""
+
+    id: str
+    agent: str
+    action: str
+    inputs: dict[str, Any] | None = None
+    # The context labels (F#, N#) it relies on.
+    context: list[str] = Field(default_factory=list)
+    depends_on: list[str] = Field(default_factory=list)
+
+
+class SandboxReportEvent(BaseModel):
+    outcome: Literal["done", "partial", "cannot_complete"]
+    findings: list[SandboxReportFinding] = Field(default_factory=list)
+    work_items: list[SandboxWorkItem] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
+    next_actions: list[str] = Field(default_factory=list)
+    citations: list[SandboxReportCitation] = Field(default_factory=list)
+    unknown_citations: list[str] = Field(default_factory=list)
+    # Set by openCG when the run ended without a submitted report, e.g. "no report submitted".
+    reason: str | None = None
+    budget_reached: bool = False
+
+
+class SandboxToolResultEvent(BaseModel):
+    call_id: str
+    tool: str
+    outcome: Literal["ok", "error"]
+    error_code: str | None = None
+    # The tool result exactly as the model received it.
+    content: str
+    tokens: int
+    fragments: list[SandboxFragment] = Field(default_factory=list)
+    audit_id: int | None = None
+    correlation_id: str | None = None
+    usage: UsageEnvelope | None = None
+    # Retrieval's explanation; for the trace only, never in `content` (D17).
+    explanation: RetrievalExplanation | None = None
+
+
+class SandboxContextBlock(BaseModel):
+    role: Literal["system", "user", "assistant", "tool"]
+    kind: SandboxBlockKind
+    tokens: int
+    text: str
+
+
+class SandboxContextEvent(BaseModel):
+    turn: int
+    blocks: list[SandboxContextBlock]
+    total_tokens: int
+    tools_offered: list[str]
+
+
+class SandboxCitation(BaseModel):
+    label: str
+    entity_id: str
+    title: str | None = None
+    source_uri: str
+
+
+class SandboxAnswerEvent(BaseModel):
+    text: str
+    citations: list[SandboxCitation]
+    unknown_citations: list[str]
+    unused: list[str]
+    abstained: bool
+
+
+class SandboxUsageEvent(BaseModel):
+    usage: UsageEnvelope
+
+
+class SandboxErrorEvent(BaseModel):
+    code: str
+    message: str
 
 
 # --- Domain ontology -------------------------------------------------------

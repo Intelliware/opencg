@@ -1,6 +1,6 @@
 {
   "meta": {
-    "revision": "544e56070ab4a3b97411d531312f9c093435e6d352463128b7dae38ecac3c8a2"
+    "revision": "e1443a8ca0a99de2179daac442d2153b45cf3372c75ce5999c1344bff9921fc7"
   },
   "classifications": {
     "public": ["reader", "admin"],
@@ -14,15 +14,20 @@
     "entity.read": ["reader", "admin"],
     "graph.read": ["reader", "admin"],
     "ingestion.read": ["reader", "admin"],
+    "sandbox.chat": ["reader", "admin"],
+    "sandbox.agent": ["reader", "admin"],
     "entity.tombstone": ["admin"],
     "entity.edit": ["admin"],
     "entity.rate": ["reader", "admin"],
+    "feedback.submit": ["reader", "admin"],
     "graph.write": ["admin"],
     "graph.import": ["admin"],
     "vocab.write": ["admin"],
     "ingestion.run": ["admin"],
     "audit.search": ["admin"],
     "audit.legal_hold": ["admin"],
-    "route.structured": ["admin"]
+    "route.structured": ["admin"],
+    "audit.replay": ["admin"],
+    "audit.replay_as": ["admin"]
   }
 }

@@ -29,7 +29,11 @@ from fastapi import HTTPException, Request
 from opencg_shared import IdentityContext
 from opencg_shared.auth import AuthenticatedIdentity, AuthError, unauthorized
 from opencg_shared.authz import AdminDecision, OpaClient, PolicyUnavailable, access_audit_row
-from opencg_shared.metrics import record_audit_write, record_auth_failure
+from opencg_shared.metrics import (
+    record_audit_write,
+    record_auth_failure,
+    record_policy_unavailable,
+)
 
 from opencg_pipeline.policy import policy_unavailable
 
@@ -47,6 +51,7 @@ STATE_CHANGING = frozenset(
         "vocab.write",
         "ingestion.run",
         "audit.legal_hold",
+        "audit.replay",
     }
 )
 
@@ -54,25 +59,33 @@ STATE_CHANGING = frozenset(
 # tests/test_security.py::test_every_route_has_an_action.
 ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/retrieve"): "retrieve",
+    ("POST", "/sandbox/chat"): "sandbox.chat",
+    ("POST", "/sandbox/agent"): "sandbox.agent",
     ("GET", "/audit/recent"): "audit.read",
     ("GET", "/audit/{audit_id}"): "audit.read",
     ("GET", "/audit/search"): "audit.search",
     ("POST", "/audit/{audit_id}/legal-hold"): "audit.legal_hold",
+    ("POST", "/audit/{audit_id}/replay"): "audit.replay",
     ("GET", "/entities"): "entity.read",
     ("GET", "/entities/sources"): "entity.read",
     ("GET", "/entities/{entity_id}"): "entity.read",
     ("DELETE", "/entities/{entity_id}"): "entity.tombstone",
     ("PATCH", "/entities/{entity_id}"): "entity.edit",
     ("POST", "/entities/{entity_id}/understanding/rating"): "entity.rate",
+    ("POST", "/feedback"): "feedback.submit",
     ("POST", "/search/vector"): "search.vector",
+    ("POST", "/search/vector/projection"): "search.vector",
     ("GET", "/ingestion/connectors"): "ingestion.read",
     ("POST", "/ingestion/git/run"): "ingestion.run",
+    ("GET", "/ingestion/runs"): "ingestion.read",
     ("GET", "/ingestion/runs/recent"): "ingestion.read",
     ("GET", "/graph/vocab"): "graph.read",
     ("GET", "/graph/concepts"): "graph.read",
     ("GET", "/graph/concepts/{concept_id}"): "graph.read",
     ("GET", "/graph/edges"): "graph.read",
     ("GET", "/graph/traverse"): "graph.read",
+    ("GET", "/graph/communities"): "graph.read",
+    ("GET", "/graph/concepts/{concept_id}/community"): "graph.read",
     ("GET", "/graph/lookup"): "graph.read",
     ("POST", "/graph/concepts/{concept_id}/promote"): "graph.write",
     ("POST", "/graph/concepts/{concept_id}/demote"): "graph.write",
@@ -154,6 +167,11 @@ async def write_access_row(pool: Any, row: dict[str, Any]) -> None:
         record_audit_write("access", "error")
         log.exception("could not write access_audit_log row for %s", row.get("action"))
         raise
+
+
+def peek_pending_access_row() -> dict[str, Any] | None:
+    """Inspect the pending allow row without claiming it."""
+    return _pending.get()
 
 
 def take_pending_access_row() -> dict[str, Any] | None:
@@ -243,6 +261,29 @@ async def require_listed_tenant(
     )
 
 
+def route_action_of(
+    request: Request,
+    route_actions: dict[tuple[str, str], str] = ROUTE_ACTIONS,
+) -> str:
+    """Return the bounded `ROUTE_ACTIONS` action for `request`."""
+    route = request.scope.get("route")
+    path = getattr(route, "path", request.url.path)
+    return route_actions.get((request.method, path), "unknown")
+
+
+def policy_unavailable_response(
+    service: str,
+    action: str,
+    message: str | None = None,
+) -> HTTPException:
+    """Count a fail-closed 503 `policy_unavailable` response and build the error.
+
+    The body stays the generic `policy_unavailable()` one; `message` is ignored.
+    """
+    record_policy_unavailable(service, action)
+    return policy_unavailable()
+
+
 def make_guard(
     service: str,
     route_actions: dict[tuple[str, str], str],
@@ -302,7 +343,7 @@ def make_guard(
                 request.state.policy_unavailable = True
                 yield
                 return
-            raise policy_unavailable() from None
+            raise policy_unavailable_response(service, action) from None
 
         row = access_audit_row(
             correlation_id=_correlation_id(request),

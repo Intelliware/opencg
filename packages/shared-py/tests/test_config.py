@@ -928,3 +928,196 @@ def test_deployment_tenant_must_be_listed():
 def test_duplicate_tenants_refused():
     with pytest.raises(ValidationError):
         openCGConfig.model_validate({"tenancy": {"tenants": ["default", "default"]}})
+
+
+def test_agent_sandbox_defaults_env_overrides_and_bounds(tmp_path, monkeypatch):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("tenant: acme\n")
+    sandbox = load_config(cfg_file).sandbox
+    assert (sandbox.agent_runs_per_hour, sandbox.agent_max_tool_calls) == (10, 12)
+    assert sandbox.max_agents == 20
+    assert (sandbox.agent_max_seconds, sandbox.max_goal_chars, sandbox.max_input_chars) == (
+        180,
+        1000,
+        20000,
+    )
+    monkeypatch.setenv("OPENCG__SANDBOX__AGENT_RUNS_PER_HOUR", "3")
+    monkeypatch.setenv("OPENCG__SANDBOX__AGENT_MAX_TOOL_CALLS", "24")
+    monkeypatch.setenv("OPENCG__SANDBOX__AGENT_MAX_SECONDS", "60")
+    monkeypatch.setenv("OPENCG__SANDBOX__MAX_GOAL_CHARS", "200")
+    monkeypatch.setenv("OPENCG__SANDBOX__MAX_INPUT_CHARS", "500")
+    monkeypatch.setenv("OPENCG__SANDBOX__MAX_AGENTS", "5")
+    sandbox = load_config(cfg_file).sandbox
+    assert sandbox.max_agents == 5
+    assert (sandbox.agent_runs_per_hour, sandbox.agent_max_tool_calls) == (3, 24)
+    assert (sandbox.agent_max_seconds, sandbox.max_goal_chars, sandbox.max_input_chars) == (
+        60,
+        200,
+        500,
+    )
+    monkeypatch.setenv("OPENCG__SANDBOX__AGENT_MAX_TOOL_CALLS", "25")
+    with pytest.raises(ValidationError):
+        load_config(cfg_file)
+
+
+def test_run_retention_defaults_to_ninety_days(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENCG_CONFIG", str(tmp_path / "missing.yaml"))
+    assert load_config().ingestion.runs.retention_days == 90
+
+
+@pytest.mark.parametrize("days", ["0", "3651"])
+def test_run_retention_out_of_range_names_the_field(monkeypatch, tmp_path, days):
+    monkeypatch.setenv("OPENCG_CONFIG", str(tmp_path / "missing.yaml"))
+    monkeypatch.setenv("OPENCG__INGESTION__RUNS__RETENTION_DAYS", days)
+    with pytest.raises(ValidationError, match="retention_days"):
+        load_config()
+
+
+def _intent_cfg(tmp_path, body: str):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text(body)
+    return load_config(cfg_file)
+
+
+def test_intent_defaults_off_with_the_shipped_plan_table(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = load_config()
+    intent = cfg.retrieval.intent
+    assert intent.enabled is False
+    assert intent.timeout_seconds == 5 and intent.max_query_chars == 2000
+    assert intent.rules == [] and intent.sources == {} and intent.source_boost == 1.5
+    assert set(intent.plans) == {"lookup", "conceptual", "code", "relational", "general"}
+    assert (intent.plans["lookup"].dense, intent.plans["lookup"].keyword) == (0.7, 1.3)
+    assert intent.plans["relational"].graph_depth == 1
+    assert cfg.providers.intent is None
+
+
+def test_repo_config_intent_block_matches_the_defaults():
+    repo_cfg = load_config(Path(__file__).resolve().parents[3] / "opencg.yaml")
+    from opencg_shared.config import openCGConfig
+
+    assert repo_cfg.retrieval.intent == openCGConfig().retrieval.intent
+
+
+def test_intent_env_switch(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCG__RETRIEVAL__INTENT__ENABLED", "true")
+    monkeypatch.setenv("OPENCG__RETRIEVAL__INTENT__TIMEOUT_SECONDS", "2")
+    cfg = _intent_cfg(tmp_path, "tenant: acme\n")
+    assert cfg.retrieval.intent.enabled is True
+    assert cfg.retrieval.intent.timeout_seconds == 2
+
+
+@pytest.mark.parametrize(
+    "plans, needle",
+    [
+        ("  plans:\n    lookup: {dense: 1, keyword: 1}\n", "missing"),
+        (
+            "  plans:\n    lookup: {dense: 5, keyword: 1}\n    conceptual: {}\n    code: {}\n"
+            "    relational: {}\n    general: {}\n",
+            "dense",
+        ),
+        (
+            "  plans:\n    lookup: {}\n    conceptual: {}\n    code: {dense: 0, keyword: 0}\n"
+            "    relational: {}\n    general: {}\n",
+            "can't both be 0",
+        ),
+        (
+            "  plans:\n    lookup: {}\n    conceptual: {}\n    code: {}\n"
+            "    relational: {graph_depth: 3}\n    general: {}\n",
+            "graph_depth",
+        ),
+    ],
+)
+def test_invalid_plan_table_is_refused(tmp_path, plans, needle):
+    with pytest.raises(ValidationError) as err:
+        _intent_cfg(
+            tmp_path,
+            "retrieval:\n  intent:\n" + "".join("  " + ln + "\n" for ln in plans.splitlines()),
+        )
+    assert needle in str(err.value)
+    if needle == "can't both be 0":
+        assert "plans.code" in str(err.value)
+
+
+def test_intent_rules_validate_at_load(tmp_path):
+    cfg = _intent_cfg(
+        tmp_path,
+        "retrieval:\n  intent:\n    rules:\n      - {pattern: '::', intent: code}\n",
+    )
+    assert cfg.retrieval.intent.rules[0].intent == "code"
+    with pytest.raises(ValidationError, match="invalid pattern"):
+        _intent_cfg(
+            tmp_path, "retrieval:\n  intent:\n    rules:\n      - {pattern: '([', intent: code}\n"
+        )
+    with pytest.raises(ValidationError, match="unknown intent"):
+        _intent_cfg(
+            tmp_path, "retrieval:\n  intent:\n    rules:\n      - {pattern: x, intent: data}\n"
+        )
+
+
+def test_intent_endpoint_defaults_to_ollama_and_validates(tmp_path):
+    cfg = _intent_cfg(
+        tmp_path,
+        "providers:\n  intent: {provider: ollama, base_url: 'http://ollama:11434', model: 'gemma3:4b'}\n",
+    )
+    endpoint = cfg.endpoint_for("intent")
+    assert endpoint.adapter == "ollama" and endpoint.model == "gemma3:4b"
+    other = _intent_cfg(
+        tmp_path,
+        "providers:\n  intent: {provider: vllm, adapter: openai-compatible,"
+        " base_url: 'http://vllm:8000/v1', model: qwen3-8b}\n",
+    )
+    assert other.endpoint_for("intent").adapter == "openai-compatible"
+    assert _intent_cfg(tmp_path, "tenant: x\n").endpoint_for("intent") is None
+    with pytest.raises(ValidationError) as err:
+        _intent_cfg(
+            tmp_path,
+            "providers:\n  intent: {adapter: rerank-api, base_url: 'http://r', model: m}\n",
+        )
+    assert "intent" in str(err.value) and "ollama, openai-compatible" in str(err.value)
+
+
+def test_usage_defaults_and_shipped_yaml(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    for key in list(__import__("os").environ):
+        if key.startswith(("OPENCG__USAGE__", "OPENCG__RETRIEVAL__")):
+            monkeypatch.delenv(key)
+    cfg = load_config(tmp_path / "missing.yaml")
+    assert cfg.retrieval.usage_boost.enabled is False
+    assert cfg.retrieval.usage_boost.weight == 0.2
+    assert (cfg.usage.feedback.max_age_hours, cfg.usage.score.interval_minutes) == (168, 15)
+    assert (cfg.usage.score.window_days, cfg.usage.score.min_raters) == (90, 3)
+    shipped = load_config(Path(__file__).resolve().parents[3] / "opencg.yaml")
+    assert shipped.usage == cfg.usage
+    assert shipped.retrieval.usage_boost == cfg.retrieval.usage_boost
+
+
+def test_usage_boost_weight_is_bounded(tmp_path):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text("retrieval:\n  usage_boost:\n    weight: 1.5\n")
+    with pytest.raises(ValidationError, match="weight"):
+        load_config(cfg_file)
+
+
+# --- graph.communities (add-graph-communities, design D9) -----------------------
+
+
+def test_graph_communities_defaults(monkeypatch):
+    for key in list(__import__("os").environ):
+        if key.startswith("OPENCG__GRAPH__COMMUNITIES"):
+            monkeypatch.delenv(key)
+    c = load_config().graph.communities
+    assert (c.enabled, c.every_minutes, c.resolution, c.seed) == (True, 360, 1.0, 42)
+    assert (c.min_size, c.max_members) == (3, 500)
+    assert (c.traverse_community_cap, c.list_scan_communities) == (4, 20)
+    assert c.summaries.enabled is False
+    assert (c.summaries.max_per_run, c.summaries.max_members_in_prompt) == (50, 30)
+
+
+def test_graph_communities_env_overrides(monkeypatch):
+    monkeypatch.setenv("OPENCG__GRAPH__COMMUNITIES__EVERY_MINUTES", "0")
+    monkeypatch.setenv("OPENCG__GRAPH__COMMUNITIES__SUMMARIES__ENABLED", "true")
+    c = load_config().graph.communities
+    assert c.every_minutes == 0
+    assert c.summaries.enabled is True

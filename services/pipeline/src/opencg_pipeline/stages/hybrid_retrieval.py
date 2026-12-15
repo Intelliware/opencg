@@ -1,9 +1,10 @@
 """Stage 3 (thin MVP): hybrid retrieval = dense (Qdrant) + lexical (Postgres FTS),
 fused with Reciprocal Rank Fusion.
 
-There is no intent classification or rerank yet. With entitlement backfill
-(improve-retrieval-basics, design D5) this stage returns more than top_k fused
-candidates and the entitle stage keeps the first top_k allowed ones.
+The intent stage's plan sets the dense and keyword leg weights and boosts fragments
+from its preferred sources; the default plan is plain RRF. Rerank runs later. With
+entitlement backfill (improve-retrieval-basics, design D5) this stage returns more
+than top_k fused candidates and the entitle stage keeps the first top_k allowed ones.
 """
 
 from __future__ import annotations
@@ -129,6 +130,11 @@ class Candidate:
     dense_score: float | None = None
     # The catalogue row's tenant, for the policy backstop (design D7).
     tenant: str = ""
+    # 1-based positions in each leg's own result list, before entitlement; they feed
+    # the explanation, which renumbers them over the candidates a caller may read.
+    dense_rank: int | None = None
+    lexical_rank: int | None = None
+    lexical_score: float | None = None
 
 
 @dataclass(frozen=True)
@@ -141,6 +147,12 @@ class RetrievalOptions:
     profile_name: str | None = None
     profile_fingerprint: str | None = None
     filters: dict[str, list[str]] = field(default_factory=dict)
+    # The intent plan (add-intent-classifier): fusion weights per leg (0 skips the leg)
+    # and a soft boost for preferred sources. Defaults are today's retrieval.
+    dense_weight: float = 1.0
+    keyword_weight: float = 1.0
+    boost_sources: frozenset[str] = frozenset()
+    source_boost: float = 1.0
 
 
 FILTER_KEYS = ("source", "classification")
@@ -217,7 +229,11 @@ async def run(
 
     # Dense leg: embed query, search Qdrant. Lexical leg: Postgres FTS+trgm.
     # Both run in parallel.
-    async def dense_leg() -> tuple[list[VectorHit], int, int, int, str, str, float | None]:
+    async def dense_leg() -> (
+        tuple[list[VectorHit], int, int, list[str], int, str, str, float | None]
+    ):
+        if opts.dense_weight <= 0:  # the plan skips this leg: no embedding, no search
+            return [], 0, 0, [], 0, embeddings.model, embeddings.provider, None
         emb = await embeddings.embed(f"{opts.query_prefix}{query}")
         hits = await vector.search(
             sources=None,
@@ -226,11 +242,26 @@ async def run(
             tenant=tenant,
             filters=vector_filters,
         )
+        if hasattr(hits, "collections"):
+            collections = sorted(set(hits.collections))
+        else:
+            collections = sorted({h.collection for h in hits if h.collection})
         kept, dropped, wrong = await drop_tombstoned(hits, catalog=catalog, tenant=tenant, limit=n)
         count_wrong_tenant("retrieve", wrong)
-        return kept, dropped, wrong, emb.tokens_in, emb.model, emb.provider, emb.cost_usd
+        return (
+            kept,
+            dropped,
+            wrong,
+            collections,
+            emb.tokens_in,
+            emb.model,
+            emb.provider,
+            emb.cost_usd,
+        )
 
     async def lexical_leg() -> list[CatalogHit]:
+        if opts.keyword_weight <= 0:
+            return []
         return await catalog.lexical_search(
             tenant=tenant,
             query=query,
@@ -245,6 +276,7 @@ async def run(
             dense_hits,
             tombstoned_filtered,
             wrong_tenant,
+            collections,
             embed_tokens_in,
             embed_model,
             embed_provider,
@@ -255,11 +287,15 @@ async def run(
 
     dense_ranking = [h.entity_id for h in dense_hits]
     lexical_ranking = [h.entity_id for h in lexical_hits]
-    fused = reciprocal_rank_fusion([dense_ranking, lexical_ranking])
+    weighted = (opts.dense_weight, opts.keyword_weight) != (1.0, 1.0)
+    fused = reciprocal_rank_fusion(
+        [dense_ranking, lexical_ranking],
+        weights=[opts.dense_weight, opts.keyword_weight] if weighted else None,
+    )
 
     # Build a lookup over both result sets so we have full text + metadata.
     lookup: dict[str, Candidate] = {}
-    for h in dense_hits:
+    for rank, h in enumerate(dense_hits, start=1):
         lookup[h.entity_id] = Candidate(
             entity_id=h.entity_id,
             score=fused.get(h.entity_id, 0.0),
@@ -271,10 +307,13 @@ async def run(
             via=["dense"],
             dense_score=h.score,
             tenant=h.payload.get("tenant", ""),
+            dense_rank=rank,
         )
-    for c in lexical_hits:
+    for rank, c in enumerate(lexical_hits, start=1):
         if c.entity_id in lookup:
             lookup[c.entity_id].via.append("lexical")
+            lookup[c.entity_id].lexical_rank = rank
+            lookup[c.entity_id].lexical_score = c.score
             # Prefer Postgres text if Qdrant payload was missing it.
             if not lookup[c.entity_id].text:
                 lookup[c.entity_id].text = c.text
@@ -290,7 +329,16 @@ async def run(
             classification=c.classification,
             via=["lexical"],
             tenant=c.tenant,
+            lexical_rank=rank,
+            lexical_score=c.score,
         )
+
+    # A preferred source only reorders: no candidate is removed, and a caller's
+    # `source` filter always wins over the plan's preference.
+    if opts.boost_sources and "source" not in opts.filters:
+        for c in lookup.values():
+            if c.source in opts.boost_sources:
+                c.score *= opts.source_boost
 
     candidates = sorted(lookup.values(), key=lambda c: c.score, reverse=True)[:n]
 
@@ -307,5 +355,8 @@ async def run(
         "embed_model": embed_model,
         "embed_provider": embed_provider,
         "embed_cost_usd": embed_cost,
+        "collections": collections,
+        "profile_name": opts.profile_name,
+        "profile_fingerprint": opts.profile_fingerprint,
     }
     return candidates, telemetry

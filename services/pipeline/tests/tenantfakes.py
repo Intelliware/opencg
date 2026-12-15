@@ -65,7 +65,7 @@ class FakeIngestion:
     def __init__(self) -> None:
         self.requests: list[tuple[str, tuple, dict]] = []
 
-    async def request(self, method, path, json=None, headers=None):
+    async def request(self, method, path, json=None, headers=None, params=None):
         import httpx
 
         self.requests.append((path, (), {}))

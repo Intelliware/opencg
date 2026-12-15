@@ -10,6 +10,7 @@ import type {
   EntityListResponse,
   EntitySourceCountsResponse,
   IngestionRun,
+  IngestionRunPage,
   ConceptDetail,
   ConceptListItem,
   RelationshipEdge,
@@ -257,6 +258,27 @@ export async function listRecentRuns(): Promise<IngestionRun[]> {
   return (await res.json()) as IngestionRun[];
 }
 
+export interface ListRunsParams {
+  before?: string;
+  source?: string;
+  status?: string;
+  limit?: number;
+}
+
+// One page of durable run history, newest first. An unreachable or refusing
+// service gives an empty page, like the other list reads.
+export async function listRuns(params: ListRunsParams = {}): Promise<IngestionRunPage> {
+  const query = new URLSearchParams();
+  if (params.before) query.set("before", params.before);
+  if (params.source) query.set("source", params.source);
+  if (params.status) query.set("status", params.status);
+  if (params.limit) query.set("limit", String(params.limit));
+  const qs = query.toString();
+  const res = await readPage(`/ingestion/runs${qs ? `?${qs}` : ""}`, "view ingestion runs");
+  if (!res.ok) return { runs: [], next_before: null };
+  return (await res.json()) as IngestionRunPage;
+}
+
 export type RunGitResult =
   | { ok: true; run: IngestionRun }
   | { ok: false; status: number; message: string };
@@ -284,7 +306,7 @@ export async function runGit(repoUrl: string): Promise<RunGitResult> {
   } catch {
     // Non-JSON error body: keep the status-only message.
   }
-  return { ok: false, status: res.status >= 500 ? 502 : res.status, message };
+  return { ok: false, status: res.status >= 500 && res.status !== 503 ? 502 : res.status, message };
 }
 
 // --- Service status (the help page) ----------------------------------------

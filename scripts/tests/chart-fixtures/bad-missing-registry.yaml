@@ -1,0 +1,3 @@
+# expect: global.imageRegistry
+global:
+  imageRegistry: ""

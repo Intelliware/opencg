@@ -1,7 +1,9 @@
 import {
+  Bot,
   CircleHelp,
   Database,
   GitBranch,
+  MessageSquareText,
   LayoutDashboard,
   type LucideIcon,
   Plug,
@@ -28,7 +30,7 @@ export interface NavGroup {
 }
 
 /**
- * The seven pages, in the order the spec fixes, grouped for the sidebar. This is
+ * The nine pages, in the order the spec fixes, grouped for the sidebar. This is
  * the one place they are listed: the shortcut map and the command palette read
  * it too, so a new page cannot reach one of the three and miss the others.
  */
@@ -56,13 +58,32 @@ export const NAV_GROUPS: NavGroup[] = [
       },
     ],
   },
+  {
+    label: "Test",
+    items: [
+      {
+        href: "/chat",
+        label: "Chat",
+        icon: MessageSquareText,
+        goKey: "t",
+        keywords: ["ask a question", "chat", "ask", "sandbox", "answer", "model"],
+      },
+      {
+        href: "/agent",
+        label: "Agent",
+        icon: Bot,
+        goKey: "a",
+        keywords: ["agent", "goal", "run", "navigate", "plan", "sandbox"],
+      },
+    ],
+  },
 ];
 
 export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
 /**
  * Help is reachable by `G H` and from the palette, but it is not a sidebar
- * link: the sidebar holds exactly the seven pages.
+ * link: the sidebar holds exactly the nine pages.
  */
 export const HELP_ITEM: NavItem = { href: "/help", label: "Help and status", icon: CircleHelp, goKey: "h" };
 

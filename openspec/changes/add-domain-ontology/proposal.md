@@ -1,3 +1,5 @@
+Roadmap item: [`add-domain-ontology`](../../../ROADMAP.md#add-domain-ontology)
+
 ## Why
 
 Roadmap item `add-domain-ontology` (Next band). The knowledge graph today is a flat list of names the extractor found, joined by generic relations. A reviewer who opens `/graph` sees a force-directed map and can't answer the questions a domain owner asks:

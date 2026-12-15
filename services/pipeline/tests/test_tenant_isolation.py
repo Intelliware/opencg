@@ -48,6 +48,13 @@ ELSEWHERE = {
     ("GET", "/ingestion/connectors"): "ingestion/tests/test_server.py (proxied, per-tenant)",
     ("POST", "/ingestion/git/run"): "ingestion/tests/test_server.py",
     ("GET", "/ingestion/runs/recent"): "ingestion/tests/test_server.py",
+    ("GET", "/ingestion/runs"): "ingestion/tests/test_server.py (proxied, per-tenant)",
+    ("POST", "/audit/{audit_id}/replay"): "test_audit_routes.py, test_replay.py",
+    ("POST", "/feedback"): "test_feedback.py (the rating is written for ident.tenant)",
+    ("POST", "/sandbox/chat"): "test_sandbox_route.py (every call uses ident.tenant)",
+    ("POST", "/sandbox/agent"): "test_sandbox_agent_route.py (every call uses ident.tenant)",
+    ("GET", "/graph/communities"): "test_graph_communities.py (tenant_of(request))",
+    ("GET", "/graph/concepts/{concept_id}/community"): "test_graph_communities.py",
 }
 
 
@@ -99,6 +106,7 @@ OSSIE = (
 )
 BODIES: dict[tuple[str, str], dict | None] = {
     ("POST", "/search/vector"): {"query": "payments"},
+    ("POST", "/search/vector/projection"): {"query": "payments"},
     ("PATCH", "/entities/{entity_id}"): {"description": "edited"},
     ("POST", "/entities/{entity_id}/understanding/rating"): {"score": 4},
     ("PATCH", "/graph/concepts/{concept_id}"): {"description": "edited"},

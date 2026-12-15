@@ -48,8 +48,10 @@ function GraphTabs({ tab }: { tab: string }) {
   );
 }
 
-export default async function GraphPage({ searchParams }: { searchParams: Promise<{ tab?: string; concept_id?: string; search?: string; focus?: string; depth?: string; candidates?: string }> }) {
+export default async function GraphPage({ searchParams }: { searchParams: Promise<{ tab?: string; concept_id?: string; concept?: string; search?: string; focus?: string; community?: string; depth?: string; candidates?: string }> }) {
   const params = await searchParams;
+  // `concept` is the short form the Chat page links with.
+  const conceptId = params.concept_id || params.concept;
   const tab = params.tab || "map";
   const depth = Math.min(Math.max(Number(params.depth) || 2, 1), 3);
   const includeCandidates = params.candidates === "1";
@@ -59,7 +61,7 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
       listGraphConcepts({ state: "confirmed,candidate", search: params.search, limit: 50 }),
       listGraphEdges({ state: "candidate", limit: 50 }),
       listGraphVocabulary(),
-      params.concept_id ? getGraphConcept(params.concept_id) : Promise.resolve(null),
+      conceptId ? getGraphConcept(conceptId) : Promise.resolve(null),
     ]);
   } catch (error) {
     if (!(error instanceof PolicyUnavailableError)) throw error;
@@ -107,9 +109,10 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
           <div>
             <h2 className="mb-2 text-lg font-semibold">Map</h2>
             <GraphExplorer
-              initialFocus={params.focus || concepts.items.find((c) => c.state === "confirmed")?.concept_id || concepts.items[0]?.concept_id || null}
+              initialFocus={params.focus || params.community || concepts.items.find((c) => c.state === "confirmed")?.concept_id || concepts.items[0]?.concept_id || null}
               initialDepth={depth}
               initialCandidates={includeCandidates}
+              initialCommunity={params.community || null}
             />
           </div>
         ) : (

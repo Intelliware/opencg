@@ -28,6 +28,14 @@ class VectorHit:
     collection: str | None = None
 
 
+class VectorSearchHits(list[VectorHit]):
+    """Hit list carrying the sorted names of the collections actually queried."""
+
+    def __init__(self, hits: list[VectorHit] = (), *, collections: list[str] = ()) -> None:
+        super().__init__(hits)
+        self.collections: list[str] = sorted(set(collections))
+
+
 class VectorIndex:
     def __init__(
         self, *, url: str, collection_prefix: str, vector_size: int, distance: str = "cosine"
@@ -134,6 +142,27 @@ class VectorIndex:
         vec = points[0].vector
         return [float(x) for x in vec] if isinstance(vec, list) else None
 
+    async def vectors_for(self, hits: list[VectorHit]) -> dict[str, list[float]]:
+        """Stored vectors of exactly these hits, by entity ID (add-vector-projection, D3).
+
+        One Qdrant `retrieve` per collection, for the given IDs only and without
+        payloads, so a vector the caller may not see is never read. A hit whose
+        point has vanished is absent from the result.
+        """
+        by_collection: dict[str, list[str]] = {}
+        for hit in hits:
+            if hit.collection:
+                by_collection.setdefault(hit.collection, []).append(hit.entity_id)
+        found: dict[str, list[float]] = {}
+        for coll, ids in by_collection.items():
+            points = await self._client.retrieve(
+                collection_name=coll, ids=ids, with_vectors=True, with_payload=False
+            )
+            for p in points:
+                if isinstance(p.vector, list):
+                    found[str(p.id)] = [float(x) for x in p.vector]
+        return found
+
     async def search(
         self,
         *,
@@ -142,16 +171,18 @@ class VectorIndex:
         limit: int,
         tenant: str,
         filters: dict | None = None,
-    ) -> list[VectorHit]:
+    ) -> VectorSearchHits:
         # Iterate per source — in the thin MVP we keep one collection per source
         # and rank-fuse across them. A future change consolidates to a single
         # collection with a payload filter on `source`.
         hits: list[VectorHit] = []
+        queried: list[str] = []
         targets = sources or [c.name for c in (await self._client.get_collections()).collections]
         for src in targets:
             coll = src if src.startswith(self._prefix) else self._collection(src)
             if not await self._client.collection_exists(coll):
                 continue
+            queried.append(coll)
             qfilter = self._build_filter(filters, tenant=tenant)
             results = await self._client.query_points(
                 collection_name=coll,
@@ -170,7 +201,7 @@ class VectorIndex:
                 )
         # Truncate after the cross-source merge.
         hits.sort(key=lambda h: h.score, reverse=True)
-        return hits[:limit]
+        return VectorSearchHits(hits[:limit], collections=queried)
 
     async def search_all(
         self,
@@ -180,7 +211,7 @@ class VectorIndex:
         tenant: str,
         filters: dict | None = None,
         classifications: Iterable[str] | None = None,
-    ) -> list[VectorHit]:
+    ) -> VectorSearchHits:
         """Cross-collection search with RRF fusion.
 
         Used by the admin-side `/search/vector` endpoint. Queries every
@@ -195,7 +226,7 @@ class VectorIndex:
         """
         entitled = None if classifications is None else sorted(classifications)
         if entitled is not None and not entitled:
-            return []
+            return VectorSearchHits([], collections=[])
         all_collections = (await self._client.get_collections()).collections
         target_names = [
             c.name for c in all_collections if not self._prefix or c.name.startswith(self._prefix)
@@ -235,7 +266,7 @@ class VectorIndex:
             hit = lookup[eid]
             hit.score = fused_score
             merged.append(hit)
-        return merged[:limit]
+        return VectorSearchHits(merged[:limit], collections=target_names)
 
     def _build_filter(
         self, filters: dict | None, *, tenant: str, classifications: list[str] | None = None

@@ -1,3 +1,5 @@
+Roadmap item: [`add-multi-tenancy-foundations`](../../../ROADMAP.md#add-multi-tenancy-foundations)
+
 Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
 
 ## Why

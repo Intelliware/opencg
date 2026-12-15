@@ -1,0 +1,20 @@
+# Required values only, with placeholder hosts and Secret names (no secrets).
+global:
+  imageRegistry: registry.example.com
+oidc:
+  issuer: https://idp.example.com/realms/opencg
+postgres:
+  urlSecret: { existingSecret: opencg-postgres, key: url }
+qdrant:
+  urlSecret: { existingSecret: opencg-qdrant, key: url }
+valkey:
+  urlSecret: { existingSecret: opencg-valkey, key: url }
+embeddings:
+  baseUrl: https://ollama.example.com
+mcpServer:
+  publicUrl: https://mcp.example.com
+adminUi:
+  publicUrl: https://admin.example.com
+  oidc:
+    clientId: opencg-admin
+    clientSecret: { existingSecret: opencg-admin-oidc, key: secret }

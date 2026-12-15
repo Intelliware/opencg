@@ -66,7 +66,23 @@ _KEEP_EDIT = """(EXCLUDED.metadata - 'description_source') || jsonb_build_object
 
 _EDIT_KEYS = ("description_derived_source", "description_edited_by", "description_edited_at")
 
+
 # The entity list item's columns (EntityListItem).
+@dataclass(frozen=True)
+class EntityWrite:
+    """What `insert_entity` found: the stored hash before the write (None when new)."""
+
+    previous_hash: str | None
+    changed: bool
+
+    @property
+    def created(self) -> bool:
+        return self.previous_hash is None
+
+    def __bool__(self) -> bool:
+        return self.changed
+
+
 _LIST_COLUMNS = """entity_id::text, tenant, source, source_uri, title,
                classification, freshness_state, updated_at, tombstoned_at,
                description, owner, metadata->'front_matter'->>'doc_type' AS doc_type,
@@ -205,6 +221,38 @@ def edited_metadata(
     return text, meta
 
 
+_SWEEP_COMMON = """
+  tenant = $1 AND tombstoned_at IS NULL
+  AND last_verified_at {cmp} now() - make_interval(
+        days => COALESCE(($3::jsonb ->> source)::int, $2))
+"""
+
+_SWEEP_TO_STALE_SQL = (
+    "UPDATE opencg.entity SET freshness_state = 'stale' WHERE freshness_state = 'fresh' AND"
+    + _SWEEP_COMMON.format(cmp="<")
+    + "RETURNING 1"
+)
+_SWEEP_TO_FRESH_SQL = (
+    "UPDATE opencg.entity SET freshness_state = 'fresh' WHERE freshness_state = 'stale' AND"
+    + _SWEEP_COMMON.format(cmp=">=")
+    + "RETURNING 1"
+)
+
+_RECENT_DOCUMENTS_SQL = """
+SELECT e.entity_id::text, e.source, e.source_uri, e.title, e.content_hash
+FROM opencg.entity e
+WHERE e.tenant = $1 AND e.parent_entity_id IS NULL AND e.tombstoned_at IS NULL
+  AND e.updated_at >= now() - make_interval(hours => $4)
+  AND NOT EXISTS (
+    SELECT 1 FROM opencg.enrichment_job_state j
+    WHERE j.tenant = e.tenant AND j.entity_id = e.entity_id AND j.job = $2
+      AND j.content_hash = e.content_hash AND j.job_version = $3
+      AND j.status IN ('ok', 'skipped'))
+ORDER BY e.updated_at ASC
+LIMIT $5
+"""
+
+
 class CatalogStore:
     def __init__(self, dsn: str) -> None:
         self._dsn = dsn
@@ -229,8 +277,14 @@ class CatalogStore:
             raise RuntimeError("CatalogStore.connect() must be called first")
         return self._pool
 
-    async def insert_entity(self, *, tenant: str, **row: Any) -> bool:
-        """Upsert one entity; True when an existing row's content or classification changed.
+    async def insert_entity(self, *, tenant: str, **row: Any) -> EntityWrite:
+        """Upsert one entity and report what the row was before.
+
+        `EntityWrite.previous_hash` is the stored `content_hash` (None for a new
+        row), read under the row lock in the same transaction, so a caller can
+        tell a new, changed and unchanged document apart (add-background-enrichment
+        D5). `EntityWrite.changed` is True when an existing row's content or
+        classification changed, and is also the instance's truthiness.
 
         A change deletes the entity's graph contributions (`concept_source`,
         `relationship_evidence`, `entity_graph_state`) in the same transaction, so
@@ -306,7 +360,43 @@ class CatalogStore:
             )
             if changed:
                 await delete_graph_contributions(conn, previous["entity_id"])
-        return changed
+        return EntityWrite(
+            previous_hash=previous["content_hash"] if previous is not None else None,
+            changed=changed,
+        )
+
+    async def sweep_freshness(
+        self, *, tenant: str, per_source_days: dict[str, int], default_days: int
+    ) -> tuple[int, int]:
+        """Move live entities between `fresh` and `stale`; return (to_stale, to_fresh).
+
+        The threshold is `per_source_days[source]`, else `default_days`. `unknown`
+        and tombstoned rows are never touched (add-background-enrichment D1).
+        """
+        thresholds = json.dumps(per_source_days)
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            stale = await conn.fetch(_SWEEP_TO_STALE_SQL, tenant, default_days, thresholds)
+            fresh = await conn.fetch(_SWEEP_TO_FRESH_SQL, tenant, default_days, thresholds)
+        return len(stale), len(fresh)
+
+    async def recent_documents_for_job(
+        self,
+        *,
+        tenant: str,
+        job: str,
+        job_version: str,
+        recent_hours: int,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        """Live parent documents updated within `recent_hours` with no `ok` or
+        `skipped` job-state row at their current hash and `job_version`, oldest first."""
+        pool = self._require_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                _RECENT_DOCUMENTS_SQL, tenant, job, job_version, recent_hours, limit
+            )
+        return [dict(r) for r in rows]
 
     async def get_entity(self, *, tenant: str, entity_id: str) -> dict[str, Any] | None:
         pool = self._require_pool()
@@ -454,31 +544,56 @@ class CatalogStore:
             }
             return data
 
+    async def get_entity_access_fields(
+        self, *, tenant: str, entity_id: str
+    ) -> dict[str, Any] | None:
+        """Minimal fields for an entitlement check, tombstoned rows included.
+
+        Returns no title or body so nothing sensitive is loaded before the
+        policy decides.
+        """
+        pool = self._require_pool()
+        sql = """
+        SELECT entity_id::text, tenant, classification, source, source_uri
+        FROM opencg.entity
+        WHERE tenant = $1 AND entity_id = $2
+        """
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(sql, tenant, entity_id)
+        return dict(row) if row is not None else None
+
     async def tombstone(
         self,
         *,
         tenant: str,
         entity_id: str,
+        expected_classification: str | None = None,
         on_conn: Any | None = None,
         written_before: datetime | None = None,
     ) -> dict[str, Any] | None:
         """Soft delete. Idempotent — re-tombstoning preserves the original timestamp.
 
-        `on_conn(conn)` runs in the same transaction after a successful update
-        (the pipeline writes its access audit row there). With `written_before`,
-        only a live row last written before that time is tombstoned, so a row
-        another writer touched since is left alone and gets no audit row.
+        When `expected_classification` is given, the update matches only if the
+        row still holds that classification; otherwise nothing changes and `None`
+        is returned. `on_conn(conn)` runs in the same transaction after a
+        successful update (the pipeline writes its access audit row there). With
+        `written_before`, only a live row last written before that time is
+        tombstoned, so a row another writer touched since is left alone and gets
+        no audit row.
         """
         pool = self._require_pool()
-        guard = ""
         args: list[Any] = [tenant, entity_id]
+        where = "tenant = $1 AND entity_id = $2"
+        if expected_classification is not None:
+            args.append(expected_classification)
+            where += f" AND classification = ${len(args)}"
         if written_before is not None:
             args.append(written_before)
-            guard = " AND tombstoned_at IS NULL AND updated_at < $3"
+            where += f" AND tombstoned_at IS NULL AND updated_at < ${len(args)}"
         sql = f"""
         UPDATE opencg.entity
         SET tombstoned_at = COALESCE(tombstoned_at, now())
-        WHERE tenant = $1 AND entity_id = $2{guard}
+        WHERE {where}
         RETURNING {_LIST_COLUMNS}
         """
         async with pool.acquire() as conn, conn.transaction():
@@ -796,6 +911,22 @@ class CatalogStore:
                 for row in await conn.fetch(SUPERSESSION_LINKS_SQL, tenant, linkable):
                     successors.setdefault(row["document_id"], []).append(row["successor_id"])
         return documents, {doc: sorted(ids) for doc, ids in successors.items()}
+
+    async def live_entities_for_entitlement(
+        self, *, tenant: str, entity_ids: list[str]
+    ) -> dict[str, dict[str, Any]]:
+        """Return live (non-tombstoned) entity metadata needed for OPA entitlement."""
+        if not entity_ids:
+            return {}
+        pool = self._require_pool()
+        sql = """
+        SELECT entity_id::text, classification, source, source_uri
+        FROM opencg.entity
+        WHERE tenant = $1 AND entity_id = ANY($2::uuid[]) AND tombstoned_at IS NULL
+        """
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(sql, tenant, entity_ids)
+        return {row["entity_id"]: dict(row) for row in rows}
 
     async def get_evidence_chunks(self, *, tenant: str, edge_id: str) -> list[dict[str, Any]]:
         """Return compact catalog references supporting a graph edge."""

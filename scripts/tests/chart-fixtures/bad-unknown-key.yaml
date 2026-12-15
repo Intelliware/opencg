@@ -1,0 +1,2 @@
+# expect: additional property notAValue is not allowed
+notAValue: true

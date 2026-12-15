@@ -52,7 +52,19 @@ class _TenantCatalog(FakeCatalog):
         self.calls.append(("get", tenant))
         return {**_row(entity_id), "lineage": {}} if tenant == self.owner else None
 
-    async def tombstone(self, *, tenant: str, entity_id: str, on_conn=None):
+    async def get_entity_access_fields(self, *, tenant: str, entity_id: str):
+        self.calls.append(("access", tenant))
+        if tenant != self.owner:
+            return None
+        return {
+            "entity_id": entity_id,
+            "tenant": tenant,
+            "classification": "internal",
+            "source": "git",
+            "source_uri": f"git://x/{entity_id}",
+        }
+
+    async def tombstone(self, *, tenant: str, entity_id: str, on_conn=None, **_kwargs):
         self.calls.append(("tombstone", tenant))
         return _row(entity_id) if tenant == self.owner else None
 
@@ -100,7 +112,7 @@ def test_tombstoning_another_tenants_entity_is_a_404_with_no_audit_row():
     resp = client.delete("/entities/e1")
     assert resp.status_code == 404
     assert resp.json() == {"detail": "entity not found"}
-    assert catalog.calls == [("tombstone", "acme")]
+    assert catalog.calls == [("access", "acme")]
     assert app.state.audit_pool.rows == []
 
 

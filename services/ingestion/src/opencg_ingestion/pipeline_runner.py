@@ -39,6 +39,7 @@ from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_pipeline.storage.vector import VectorIndex
 from opencg_shared import openCGConfig, record_stage_tokens, setup_otel, stage_span
 from opencg_shared.otel import current_correlation_id
+from opencg_shared.types import IngestEvent
 from opentelemetry import trace
 
 from opencg_ingestion.chunking import chunk_code_by_symbols, chunk_text, is_code_path
@@ -46,6 +47,7 @@ from opencg_ingestion.connectors.base import ChunkPlan, default_chunk_plan
 from opencg_ingestion.connectors.git import GitDocument
 from opencg_ingestion.describe import DOCUMENT_ONLY_KEYS, chunk_fields, description_metadata
 from opencg_ingestion.document_links import import_document_links
+from opencg_ingestion.enrichment.events import EventPublisher
 from opencg_ingestion.graph_writer import write_code_graph
 from opencg_ingestion.graphifyy_adapter import extract_code_graph, extractor_version
 from opencg_ingestion.markdown import MARKDOWN_EXTS
@@ -194,6 +196,7 @@ async def ingest_documents(
     if (extract_on or understand_on) and chat_endpoint is not None and chat_endpoint.base_url:
         chat = build_chat(chat_endpoint)
     understand_on = understand_on and chat is not None
+    publisher = EventPublisher.from_config(cfg)
     await catalog.connect()
     if chat is not None and extract_on:
         try:
@@ -246,7 +249,7 @@ async def ingest_documents(
             if source_prefix is None:
                 source_prefix = _source_prefix(doc)
             # Write parent entity (the whole file row).
-            await catalog.insert_entity(
+            parent_write = await catalog.insert_entity(
                 tenant=cfg.tenant,
                 entity_id=doc.entity_id,
                 source=doc.source,
@@ -447,6 +450,11 @@ async def ingest_documents(
                 outcome = await _understand(catalog, chat, cfg, doc)
                 understood[outcome] += 1
 
+            # Tell the enrichment worker about a new or changed document, once
+            # its chunks are written. Best-effort; chunks publish nothing.
+            if publisher is not None and not chunks_truncated:
+                await _publish_change(publisher, cfg.tenant, doc, parent_write)
+
         if sweep is not None:
             if documents_truncated or chunks_truncated:
                 run_span.set_attribute("tombstone_skipped", True)
@@ -477,6 +485,8 @@ async def ingest_documents(
             run_cm.__exit__(None, None, None)
         await catalog.close()
         await vector.close()
+        if publisher is not None:
+            await publisher.close()
         await embeddings.close()
         if chat is not None:
             await chat.close()
@@ -535,6 +545,29 @@ async def _induce_after_run(
         summary.skipped,
     )
     return summary
+
+
+async def _publish_change(publisher: EventPublisher, tenant: str, doc, write) -> None:
+    """`document_created` for a new row, `document_updated` for a changed hash, else nothing."""
+    previous = getattr(write, "previous_hash", None)
+    if write is None:  # a catalogue that doesn't report what it replaced
+        return
+    if previous is None:
+        kind = "document_created"
+    elif previous != doc.content_hash:
+        kind = "document_updated"
+    else:
+        return
+    await publisher.publish(
+        IngestEvent(
+            type=kind,
+            tenant=tenant,
+            entity_id=doc.entity_id,
+            source=doc.source,
+            source_uri=doc.source_uri,
+            content_hash=doc.content_hash,
+        )
+    )
 
 
 async def _understand(catalog: CatalogStore, chat: ChatProvider, cfg: openCGConfig, doc) -> str:

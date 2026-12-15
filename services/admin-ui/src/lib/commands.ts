@@ -1,6 +1,8 @@
 import {
+  Bot,
   GitBranch,
   Keyboard,
+  MessageSquareText,
   LogOut,
   type LucideIcon,
   Monitor,
@@ -80,6 +82,22 @@ export const COMMANDS: Command[] = [
       keywords: item.keywords,
     }),
   ),
+  {
+    id: "ask-question",
+    title: "Ask a question",
+    group: "Actions",
+    keywords: ["chat", "sandbox", "answer", "model", "why"],
+    icon: MessageSquareText,
+    href: "/chat",
+  },
+  {
+    id: "run-agent",
+    title: "Run an agent",
+    group: "Actions",
+    keywords: ["agent", "goal", "navigate", "plan", "steps", "sandbox"],
+    icon: Bot,
+    href: "/agent",
+  },
   {
     id: "start-ingestion",
     title: "Start a git ingestion run",

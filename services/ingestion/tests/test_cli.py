@@ -181,3 +181,39 @@ def test_a_listed_tenant_reaches_the_run(monkeypatch):
 
     assert result.exit_code == 0
     assert seen == ["acme"]
+
+
+def test_detect_communities_prints_the_run(monkeypatch):
+    from opencg_ingestion.communities import job
+
+    seen = {}
+
+    async def run_on_url(url, cfg, *, trigger, force=False):
+        seen.update(trigger=trigger, force=force)
+        return job.RunResult("succeeded", run_id="r1", community_count=2)
+
+    monkeypatch.setattr(job, "run_on_url", run_on_url)
+    monkeypatch.setattr("opencg_ingestion.cli.setup_otel", lambda *a, **k: None)
+    result = CliRunner().invoke(main, ["detect-communities", "--force"])
+    assert result.exit_code == 0
+    assert "succeeded run=r1 communities=2" in result.output
+    assert seen == {"trigger": "cli", "force": True}
+
+
+def test_detect_communities_refuses_when_disabled(monkeypatch):
+    monkeypatch.setenv("OPENCG__GRAPH__COMMUNITIES__ENABLED", "false")
+    result = CliRunner().invoke(main, ["detect-communities"])
+    assert result.exit_code != 0
+    assert "graph.communities.enabled is false" in result.output
+
+
+def test_detect_communities_fails_the_command_on_a_failed_run(monkeypatch):
+    from opencg_ingestion.communities import job
+
+    async def run_on_url(url, cfg, *, trigger, force=False):
+        return job.RunResult("failed", run_id="r1", error="boom")
+
+    monkeypatch.setattr(job, "run_on_url", run_on_url)
+    monkeypatch.setattr("opencg_ingestion.cli.setup_otel", lambda *a, **k: None)
+    result = CliRunner().invoke(main, ["detect-communities"])
+    assert result.exit_code != 0 and "error=boom" in result.output

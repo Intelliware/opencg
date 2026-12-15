@@ -326,6 +326,27 @@ services:
   # -----------------------------------------------------------------------
   # Application services (built in Phase D/E/F/G)
   # -----------------------------------------------------------------------
+  # Projector sidecar (add-vector-projection): a 2D map of a set of vectors. It
+  # receives numbers only and holds no catalogue data, so it gets no env_file and
+  # no secrets: its whole environment is the two keys below.
+  projector:
+    build:
+      context: ../..
+      dockerfile: services/projector/Dockerfile
+    image: opencg/projector:local
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT:
+      OPENCG__TELEMETRY__SERVICE_NAMESPACE:
+    depends_on:
+      otel-collector: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    profiles: [dev]
+
   pipeline:
     build:
       context: ../..
@@ -336,6 +357,8 @@ services:
       # The tenants this deployment serves (default: just OPENCG__TENANT).
       OPENCG__TENANCY__TENANTS:
       OPENCG__INGESTION__URL:
+      OPENCG__PROJECTOR__URL:
+      OPENCG__PROJECTOR__TIMEOUT_S:
       OPENCG__RETRIEVAL__DEFAULT_TOP_K:
       OPENCG__RETRIEVAL__DEFAULT_TOKEN_BUDGET:
       OPENCG__RETRIEVAL__TOKENS_PER_CHAR:
@@ -348,9 +371,23 @@ services:
       # the benchmark's configuration hash) shows them when set in the shell or
       # .env. No default here: any value would override opencg.yaml.
       OPENCG__RETRIEVAL__RERANK__ENABLED:
+      OPENCG__RETRIEVAL__USAGE_BOOST__ENABLED:
+      OPENCG__RETRIEVAL__USAGE_BOOST__WEIGHT:
+      OPENCG__USAGE__FEEDBACK__MAX_AGE_HOURS:
       OPENCG__RETRIEVAL__COMPRESSION__ENABLED:
       OPENCG__RETRIEVAL__SUPERSESSION__ENABLED:
       OPENCG__GRAPH__LIST_SCAN_LIMIT:
+      OPENCG__GRAPH__COMMUNITIES__ENABLED:
+      OPENCG__GRAPH__COMMUNITIES__EVERY_MINUTES:
+      OPENCG__GRAPH__COMMUNITIES__LIST_SCAN_COMMUNITIES:
+      OPENCG__GRAPH__COMMUNITIES__MAX_MEMBERS:
+      OPENCG__GRAPH__COMMUNITIES__MIN_SIZE:
+      OPENCG__GRAPH__COMMUNITIES__RESOLUTION:
+      OPENCG__GRAPH__COMMUNITIES__SEED:
+      OPENCG__GRAPH__COMMUNITIES__SUMMARIES__ENABLED:
+      OPENCG__GRAPH__COMMUNITIES__SUMMARIES__MAX_MEMBERS_IN_PROMPT:
+      OPENCG__GRAPH__COMMUNITIES__SUMMARIES__MAX_PER_RUN:
+      OPENCG__GRAPH__COMMUNITIES__TRAVERSE_COMMUNITY_CAP:
       OPENCG__GRAPH__ONTOLOGY__INDUCTION_ENABLED:
       OPENCG__GRAPH__ONTOLOGY__MIN_NEW_CONCEPTS:
       OPENCG__GRAPH__ONTOLOGY__SAMPLE_CHUNKS:
@@ -364,6 +401,26 @@ services:
       OPENCG__PROVIDERS__CHAT__PROVIDER:
       OPENCG__PROVIDERS__CHAT__BASE_URL:
       OPENCG__PROVIDERS__CHAT__MODEL:
+      # The answer sandbox (POST /sandbox/chat) calls providers.chat itself.
+      OPENCG__PROVIDERS__CHAT__API_KEY:
+      OPENCG__PROVIDERS__CHAT__ADAPTER:
+      OPENCG__SANDBOX__ENABLED:
+      OPENCG__SANDBOX__TURNS_PER_HOUR:
+      OPENCG__SANDBOX__MAX_TOOL_CALLS:
+      OPENCG__SANDBOX__MAX_HISTORY_TURNS:
+      OPENCG__SANDBOX__MAX_QUESTION_CHARS:
+      OPENCG__SANDBOX__MAX_HISTORY_CHARS:
+      OPENCG__SANDBOX__AGENT_RUNS_PER_HOUR:
+      OPENCG__SANDBOX__AGENT_MAX_TOOL_CALLS:
+      OPENCG__SANDBOX__AGENT_MAX_SECONDS:
+      OPENCG__SANDBOX__MAX_GOAL_CHARS:
+      OPENCG__SANDBOX__MAX_INPUT_CHARS:
+      OPENCG__SANDBOX__MAX_AGENTS:
+      # Weekly audit_log partition maintenance.
+      OPENCG__AUDIT__PARTITIONS__WEEKS_AHEAD:
+      OPENCG__AUDIT__PARTITIONS__CHECK_INTERVAL_HOURS:
+      # The sandbox's per-user limits live in Valkey.
+      OPENCG__VALKEY__URL: ${OPENCG__VALKEY__URL:-redis://valkey:6379/0}
       OPENCG__RETRIEVAL__RERANK__CANDIDATES:
       OPENCG__RETRIEVAL__RERANK__MAX_CHARS:
       OPENCG__RETRIEVAL__RERANK__TIMEOUT_SECONDS:
@@ -376,6 +433,19 @@ services:
       OPENCG__RETRIEVAL__COVERAGE__MAX_TERMS:
       OPENCG__RETRIEVAL__COVERAGE__MIN_DENSE_SCORE:
       OPENCG__RETRIEVAL__COVERAGE__MIN_TERM_COVERAGE:
+      # Intent classification (stage 2): off unless set in .env. It never falls back
+      # to the chat endpoint, so a hosted model needs its own PROVIDERS__INTENT__*.
+      OPENCG__RETRIEVAL__INTENT__ENABLED:
+      OPENCG__RETRIEVAL__INTENT__TIMEOUT_SECONDS:
+      OPENCG__RETRIEVAL__INTENT__MAX_QUERY_CHARS:
+      OPENCG__RETRIEVAL__INTENT__SOURCE_BOOST:
+      OPENCG__RETRIEVAL__INTENT__PLANS:
+      OPENCG__RETRIEVAL__INTENT__SOURCES:
+      OPENCG__PROVIDERS__INTENT__PROVIDER:
+      OPENCG__PROVIDERS__INTENT__BASE_URL:
+      OPENCG__PROVIDERS__INTENT__MODEL:
+      OPENCG__PROVIDERS__INTENT__API_KEY:
+      OPENCG__PROVIDERS__INTENT__ADAPTER:
       OPENCG__ROUTING__STRUCTURED__ENABLED:
       OPENCG__ROUTING__STRUCTURED__MODE:
       OPENCG__ROUTING__STRUCTURED__NAME:
@@ -396,6 +466,8 @@ services:
       ollama:   { condition: service_healthy }
       otel-collector: { condition: service_healthy }
       opa:      { condition: service_healthy }
+      # Started, not healthy: without the projector only the map fails.
+      projector: { condition: service_started }
     ports:
       - "${OPENCG__BIND_ADDRESS:-127.0.0.1}:${OPENCG__PIPELINE__HOST_PORT:-8000}:8000"
     healthcheck:
@@ -451,9 +523,38 @@ services:
       OPENCG__INGESTION__GIT__ALLOWED_HOSTS:
       OPENCG__INGESTION__GIT__LOCAL_ROOTS:
       OPENCG__INGESTION__SCHEDULER__ENABLED:
+      OPENCG__INGESTION__RUNS__RETENTION_DAYS:
+      # Ingest events for the enrichment worker (best-effort publish).
+      OPENCG__VALKEY__URL: ${OPENCG__VALKEY__URL:-redis://valkey:6379/0}
+      OPENCG__ENRICHMENT__ENABLED:
       OPENCG__GRAPH__DOCUMENT_LINKS__ENABLED:
       OPENCG__GRAPH__DOCUMENT_LINKS__MARKDOWN_LINKS:
       OPENCG__GRAPH__DOCUMENT_LINKS__FRONT_MATTER_KEYS:
+      OPENCG__ENRICHMENT__STREAM__VISIBILITY_TIMEOUT_SECONDS:
+      OPENCG__ENRICHMENT__STREAM__MAX_ATTEMPTS:
+      OPENCG__ENRICHMENT__FRESHNESS__INTERVAL_MINUTES:
+      OPENCG__USAGE__SCORE__INTERVAL_MINUTES:
+      OPENCG__USAGE__SCORE__MIN_RATERS:
+      OPENCG__USAGE__SCORE__WINDOW_DAYS:
+      OPENCG__ENRICHMENT__FRESHNESS__STALE_AFTER_DAYS:
+      OPENCG__ENRICHMENT__FRESHNESS__PER_SOURCE:
+      OPENCG__ENRICHMENT__INFERENCE__ENABLED:
+      OPENCG__ENRICHMENT__INFERENCE__INTERVAL_HOURS:
+      OPENCG__ENRICHMENT__INFERENCE__RECENT_HOURS:
+      OPENCG__ENRICHMENT__INFERENCE__MAX_DOCUMENTS_PER_RUN:
+      OPENCG__ENRICHMENT__INFERENCE__MAX_CONCEPTS:
+      OPENCG__ENRICHMENT__INFERENCE__TIMEOUT_SECONDS:
+      OPENCG__GRAPH__COMMUNITIES__ENABLED:
+      OPENCG__GRAPH__COMMUNITIES__EVERY_MINUTES:
+      OPENCG__GRAPH__COMMUNITIES__LIST_SCAN_COMMUNITIES:
+      OPENCG__GRAPH__COMMUNITIES__MAX_MEMBERS:
+      OPENCG__GRAPH__COMMUNITIES__MIN_SIZE:
+      OPENCG__GRAPH__COMMUNITIES__RESOLUTION:
+      OPENCG__GRAPH__COMMUNITIES__SEED:
+      OPENCG__GRAPH__COMMUNITIES__SUMMARIES__ENABLED:
+      OPENCG__GRAPH__COMMUNITIES__SUMMARIES__MAX_MEMBERS_IN_PROMPT:
+      OPENCG__GRAPH__COMMUNITIES__SUMMARIES__MAX_PER_RUN:
+      OPENCG__GRAPH__COMMUNITIES__TRAVERSE_COMMUNITY_CAP:
       OPENCG__GRAPH__ONTOLOGY__INDUCTION_ENABLED:
       OPENCG__GRAPH__ONTOLOGY__MIN_NEW_CONCEPTS:
       OPENCG__GRAPH__ONTOLOGY__SAMPLE_CHUNKS:
@@ -491,6 +592,50 @@ services:
       - "${OPENCG__BIND_ADDRESS:-127.0.0.1}:${OPENCG__INGESTION__HOST_PORT:-8100}:8100"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8100/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    profiles: [dev]
+
+  # Background enrichment worker: a freshness sweep, the ingest-event stream and
+  # (when enabled) relationship inference. Same image as ingestion, no
+  # multiprocess metrics. /healthz and /metrics are unauthenticated, so the host
+  # port binds loopback only, like OPA and Prometheus.
+  enrichment-worker:
+    build:
+      context: ../..
+      dockerfile: services/ingestion/Dockerfile
+    image: opencg/ingestion:local
+    command: ["uv", "run", "--package", "opencg-ingestion", "opencg-ingest", "worker"]
+    environment:
+      <<: *opencg-python-env
+      OPENCG__VALKEY__URL: ${OPENCG__VALKEY__URL:-redis://valkey:6379/0}
+      OPENCG__PROVIDERS__CHAT__PROVIDER:
+      OPENCG__PROVIDERS__CHAT__BASE_URL:
+      OPENCG__PROVIDERS__CHAT__MODEL:
+      OPENCG__PROVIDERS__CHAT__API_KEY:
+      OPENCG__PROVIDERS__CHAT__ADAPTER:
+      OPENCG__PROVIDERS__EXTRACTION__MIN_CONFIDENCE:
+      OPENCG__ENRICHMENT__ENABLED:
+      OPENCG__ENRICHMENT__STREAM__VISIBILITY_TIMEOUT_SECONDS:
+      OPENCG__ENRICHMENT__STREAM__MAX_ATTEMPTS:
+      OPENCG__ENRICHMENT__FRESHNESS__INTERVAL_MINUTES:
+      OPENCG__ENRICHMENT__FRESHNESS__STALE_AFTER_DAYS:
+      OPENCG__ENRICHMENT__FRESHNESS__PER_SOURCE:
+      OPENCG__ENRICHMENT__INFERENCE__ENABLED:
+      OPENCG__ENRICHMENT__INFERENCE__INTERVAL_HOURS:
+      OPENCG__ENRICHMENT__INFERENCE__RECENT_HOURS:
+      OPENCG__ENRICHMENT__INFERENCE__MAX_DOCUMENTS_PER_RUN:
+      OPENCG__ENRICHMENT__INFERENCE__MAX_CONCEPTS:
+      OPENCG__ENRICHMENT__INFERENCE__TIMEOUT_SECONDS:
+    depends_on:
+      postgres: { condition: service_healthy }
+      valkey:   { condition: service_healthy }
+      otel-collector: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${OPENCG__ENRICHMENT__HOST_PORT:-8190}:8190"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8190/healthz"]
       interval: 5s
       timeout: 5s
       retries: 30
