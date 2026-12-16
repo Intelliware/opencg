@@ -304,6 +304,10 @@ export interface VectorSearchHit {
   classification: string;
   snippet: string;
   collection?: string;
+  /** The passage's document; null for a whole-document point. */
+  parent_entity_id?: string | null;
+  /** The passage's position in its document; null for a whole-document point. */
+  chunk_index?: number | null;
 }
 
 export interface VectorSearchResponse {
@@ -327,8 +331,6 @@ export interface VectorProjectionRequest {
 
 /** A vector hit with its place on the map; coordinates are in [-1, 1]. */
 export interface VectorProjectionPoint extends VectorSearchHit {
-  parent_entity_id?: string | null;
-  chunk_index?: number | null;
   /** 1-based position in the list `/search/vector` returns. */
   rank: number;
   x: number;
