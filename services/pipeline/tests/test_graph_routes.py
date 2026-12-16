@@ -6,7 +6,7 @@ from authfakes import FakeOpa, guarded_app
 from fastapi.testclient import TestClient
 from graphfakes import FakeGraphStore
 from opencg_pipeline.graph import routes
-from opencg_shared import openCGConfig
+from opencg_shared import EdgeListResponse, openCGConfig
 
 LEGAL_DENIED = {"confidential:legal"}
 
@@ -274,6 +274,168 @@ def test_edges_list_hides_legal_evidence_and_edges():
 def test_edges_list_rejects_invalid_state():
     client, _, _ = _client()
     assert client.get("/graph/edges", params={"state": "unknown"}).status_code == 400
+
+
+def test_edges_list_rejects_an_invalid_sort_or_include():
+    client, _, _ = _client()
+    assert client.get("/graph/edges", params={"sort": "random"}).status_code == 400
+    assert client.get("/graph/edges", params={"include": "everything"}).status_code == 400
+
+
+def test_edge_items_name_and_describe_both_ends_from_entitled_sources():
+    client, _, _ = _client()
+    [item] = client.get("/graph/edges").json()["items"]
+    assert item["from_concept_name"] == "Payments API"
+    assert item["from_concept_description"] == "Public REST API for payments"
+    assert item["to_concept_name"] == "Ledger"
+    assert item["to_concept_description"] is None
+    assert [e["entity_id"] for e in item["evidence"]] == item["evidence_entity_ids"] == ["pub"]
+    assert "settlement" not in client.get("/graph/edges").text
+
+    legal, _, _ = _client(legal=True)
+    items = {i["edge_id"]: i for i in legal.get("/graph/edges").json()["items"]}
+    assert items["e-falcon"]["from_concept_name"] == "Project Falcon"
+    assert items["e-pub"]["from_concept_description"] == "Subject to the pending settlement"
+
+
+def test_edge_items_use_the_projected_name_of_a_merged_concept():
+    store = FakeGraphStore()
+    store.add_entity("pub")
+    store.add_entity("legal", "confidential:legal")
+    store.add_concept("falcon", "Project Falcon")
+    store.add_source("falcon", "legal")
+    store.add_source("falcon", "pub", name="Payments API")
+    store.add_concept("ledger", "Ledger")
+    store.add_source("ledger", "pub")
+    store.add_edge("e1", "falcon", "ledger", evidence=[("pub", 0.5)])
+    client, _, _ = _client(store)
+
+    [item] = client.get("/graph/edges").json()["items"]
+    assert item["from_concept_name"] == "Payments API"
+    assert "Falcon" not in client.get("/graph/edges").text
+
+
+def _review_world() -> FakeGraphStore:
+    """Candidates over two public documents and a legal-only one.
+
+    Alpha guide (chunks a1, a2), Beta notes (b1), Zeta memo (z1, legal).
+    e1 a2 0.9 depends_on; e2 a1 0.5 depends_on; e3 b1 0.7 + a2 0.4 mentions;
+    e4 b1 0.8 mentions; e5 z1 0.95 depends_on (legal only);
+    e6 b1 0.6 + z1 0.99 related_to.
+    """
+    store = FakeGraphStore()
+    store.add_entity("alpha", title="Alpha guide")
+    store.add_entity("a1", title="Alpha guide (1)", parent="alpha", chunk_index=0)
+    store.add_entity("a2", title="Alpha guide (2)", parent="alpha", chunk_index=1)
+    store.add_entity("beta", title="Beta notes")
+    store.add_entity("b1", title="Beta notes (1)", parent="beta", chunk_index=0)
+    store.add_entity("zeta", "confidential:legal", title="Zeta memo")
+    store.add_entity("z1", "confidential:legal", title="Zeta memo (1)", parent="zeta")
+    for concept in ("c1", "c2", "c3", "c4", "c5"):
+        store.add_concept(concept, concept.upper())
+        store.add_source(concept, "a1")
+    store.add_edge("e1", "c1", "c2", evidence=[("a2", 0.9)])
+    store.add_edge("e2", "c2", "c3", evidence=[("a1", 0.5)])
+    store.add_edge(
+        "e3", "c3", "c4", evidence=[("b1", 0.7), ("a2", 0.4)], relationship_type="mentions"
+    )
+    store.add_edge("e4", "c4", "c5", evidence=[("b1", 0.8)], relationship_type="mentions")
+    store.add_edge("e5", "c1", "c5", evidence=[("z1", 0.95)])
+    store.add_edge(
+        "e6", "c2", "c5", evidence=[("b1", 0.6), ("z1", 0.99)], relationship_type="related_to"
+    )
+    return store
+
+
+def _edge_ids(client: TestClient, **params: str) -> list[str]:
+    return [i["edge_id"] for i in client.get("/graph/edges", params=params).json()["items"]]
+
+
+def test_edges_list_sorts_by_document_then_position_then_confidence():
+    client, _, _ = _client(_review_world())
+    assert _edge_ids(client, sort="document") == ["e2", "e1", "e3", "e4", "e6"]
+    # The default stays confidence, from entitled evidence only (e6 is 0.6, not 0.99).
+    assert _edge_ids(client) == ["e1", "e4", "e3", "e6", "e2"]
+    assert _edge_ids(client, sort="type") == ["e1", "e2", "e4", "e3", "e6"]
+
+    legal, _, _ = _client(_review_world(), legal=True)
+    assert _edge_ids(legal, sort="document") == ["e2", "e1", "e3", "e6", "e4", "e5"]
+
+
+def test_edges_list_newest_sort_reads_the_newest_window():
+    client, store, _ = _client(_review_world())
+    assert _edge_ids(client, sort="newest") == ["e6", "e4", "e3", "e2", "e1"]
+    assert store.calls[0][1]["newest_first"] is True
+
+
+def test_edges_list_filters_by_document_type_and_extractor():
+    client, store, _ = _client(_review_world())
+    assert sorted(_edge_ids(client, document_id="beta")) == ["e3", "e4", "e6"]
+    assert store.calls[0][1]["document_id"] == "beta"
+    assert sorted(_edge_ids(client, type="mentions")) == ["e3", "e4"]
+    assert sorted(_edge_ids(client, extractor_version="ev-b1")) == ["e4", "e6"]
+    assert _edge_ids(client, document_id="beta", type="mentions", sort="document") == ["e3", "e4"]
+
+
+def test_a_document_filter_on_a_hidden_document_equals_an_unknown_one():
+    client, _, _ = _client(_review_world())
+    hidden = client.get("/graph/edges", params={"document_id": "zeta", "include": "facets"})
+    unknown = client.get("/graph/edges", params={"document_id": "nope", "include": "facets"})
+    assert hidden.json() == unknown.json()
+    assert hidden.json()["total"] == 0
+
+
+def test_edge_facets_count_each_filter_over_the_others():
+    client, store, _ = _client(_review_world())
+    body = client.get("/graph/edges", params={"include": "facets"}).json()
+    assert EdgeListResponse.model_validate(body).total == 5
+    assert body["facets"] == {
+        "types": [
+            {"value": "depends_on", "count": 2},
+            {"value": "mentions", "count": 2},
+            {"value": "related_to", "count": 1},
+        ],
+        "documents": [
+            {"value": "alpha", "title": "Alpha guide", "count": 3, "grouped": 3},
+            {"value": "beta", "title": "Beta notes", "count": 3, "grouped": 2},
+        ],
+        "extractors": [
+            {"value": "ev-a1", "count": 1},
+            {"value": "ev-a2", "count": 2},
+            {"value": "ev-b1", "count": 2},
+        ],
+        "confidence_min": 0.5,
+        "confidence_max": 0.9,
+    }
+
+    filtered = client.get("/graph/edges", params={"include": "facets", "type": "mentions"}).json()
+    # Facets don't narrow the window, so the type facet still lists every type.
+    scans = [args for name, args in store.calls if name == "list_edges"]
+    assert scans[-1]["relationship_type"] is None and scans[-1]["document_id"] is None
+    assert [i["edge_id"] for i in filtered["items"]] == ["e4", "e3"]
+    facets = filtered["facets"]
+    assert facets["types"] == body["facets"]["types"]
+    assert facets["documents"] == [
+        {"value": "alpha", "title": "Alpha guide", "count": 1, "grouped": 1},
+        {"value": "beta", "title": "Beta notes", "count": 2, "grouped": 1},
+    ]
+    assert (facets["confidence_min"], facets["confidence_max"]) == (0.7, 0.8)
+
+
+def test_edge_facets_never_reveal_hidden_evidence():
+    client, _, _ = _client(_review_world())
+    text = client.get("/graph/edges", params={"include": "facets"}).text
+    assert "Zeta" not in text and "zeta" not in text and "ev-z1" not in text and "0.99" not in text
+
+    legal, _, _ = _client(_review_world(), legal=True)
+    facets = legal.get("/graph/edges", params={"include": "facets"}).json()["facets"]
+    assert facets["documents"][-1] == {
+        "value": "zeta",
+        "title": "Zeta memo",
+        "count": 2,
+        "grouped": 1,
+    }
+    assert facets["confidence_max"] == 0.99
 
 
 def test_traverse_parameters_and_caps():

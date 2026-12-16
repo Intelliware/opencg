@@ -1,85 +1,177 @@
 "use client";
 
-import type { RelationshipEdge } from "@opencg/shared";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import type { EdgeListItem } from "@opencg/shared";
+import { MoreHorizontal } from "lucide-react";
+import Link from "next/link";
+import { useId, type Ref } from "react";
+import { toast } from "sonner";
+
 import { Button } from "@/components/ui/button";
-import { adminWrite } from "@/lib/admin-write";
-import { ConfirmDialog } from "./ConfirmDialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { relationshipPhrase } from "@/lib/relationship-phrases";
+import { cn } from "@/lib/utils";
+import { ConfidenceBar } from "./ConfidenceBar";
+import { EvidenceQuote } from "./EvidenceQuote";
 import { RelationshipTypeBadge } from "./RelationshipTypeBadge";
 
-const JSON_HEADERS = { "content-type": "application/json" };
+/** "Ledger depends on Catalogue". */
+export function candidateSentence(edge: Pick<EdgeListItem, "type" | "from_concept_name" | "to_concept_name">): string {
+  return `${edge.from_concept_name} ${relationshipPhrase(edge.type)} ${edge.to_concept_name}`;
+}
 
-export function CandidateEdgeRow({ edge, evidenceEntityIds = [] }: { edge: RelationshipEdge; evidenceEntityIds?: string[] }) {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  async function write(url: string, init: RequestInit, action: string, success: string): Promise<boolean> {
-    setBusy(true);
+export interface CandidateEdgeRowProps {
+  edge: EdgeListItem;
+  /** The relationship type's vocabulary description. */
+  typeDescription?: string | null;
+  showConfidence?: boolean;
+  /** The row the keyboard is on: the one row in the tab order. */
+  current?: boolean;
+  selected?: boolean;
+  /** Why the last write on this row failed. */
+  error?: string | null;
+  busy?: boolean;
+  /** The review actions; omit them for a reader. */
+  onToggle?: (range: boolean) => void;
+  onPromote?: () => void;
+  onReject?: () => void;
+  onEditType?: () => void;
+  onOpenConcept?: (conceptId: string, trigger: HTMLElement) => void;
+  onFocusRow?: () => void;
+  rowRef?: Ref<HTMLElement>;
+}
+
+/** A candidate relationship read as a sentence, with its evidence and review actions. */
+export function CandidateEdgeRow({
+  edge,
+  typeDescription,
+  showConfidence = true,
+  current = false,
+  selected = false,
+  error,
+  busy = false,
+  onToggle,
+  onPromote,
+  onReject,
+  onEditType,
+  onOpenConcept,
+  onFocusRow,
+  rowRef,
+}: CandidateEdgeRowProps) {
+  const sentenceId = useId();
+  const errorId = useId();
+  const sentence = candidateSentence(edge);
+
+  const name = (conceptId: string, label: string) =>
+    onOpenConcept ? (
+      <button
+        type="button"
+        onClick={(event) => onOpenConcept(conceptId, event.currentTarget)}
+        className="font-semibold text-fg underline decoration-border-strong underline-offset-4 hover:decoration-fg"
+      >
+        {label}
+      </button>
+    ) : (
+      <strong>{label}</strong>
+    );
+
+  const descriptions = [
+    [edge.from_concept_name, edge.from_concept_description],
+    [edge.to_concept_name, edge.to_concept_description],
+  ].filter((entry): entry is [string, string] => Boolean(entry[1]));
+
+  async function copyIds() {
     try {
-      const result = await adminWrite(url, init, { action, success });
-      if (result.ok) router.refresh();
-      return result.ok;
-    } finally {
-      setBusy(false);
+      await navigator.clipboard.writeText(`edge ${edge.edge_id}\nfrom ${edge.from_concept_id}\nto ${edge.to_concept_id}`);
+      toast.success("IDs copied");
+    } catch {
+      toast.error("Couldn't copy the IDs.");
     }
   }
-  function transition(name: "promote" | "demote") {
-    return write(
-      `/api/proxy/graph/edges/${edge.edge_id}/${name}`,
-      { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ reason: "admin review" }) },
-      `${name} this relationship`,
-      name === "promote" ? "Relationship promoted" : "Relationship demoted",
-    );
-  }
-  async function remove(reason = "admin review") {
-    await write(
-      `/api/proxy/graph/edges/${edge.edge_id}`,
-      { method: "DELETE", headers: JSON_HEADERS, body: JSON.stringify({ reason }) },
-      "tombstone this relationship",
-      "Relationship deleted",
-    );
-    setConfirming(false);
-  }
-  async function edit() {
-    const type = window.prompt("Relationship type", edge.type);
-    if (!type || type === edge.type) return;
-    await write(
-      `/api/proxy/graph/edges/${edge.edge_id}`,
-      { method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify({ type, reason: "admin edit" }) },
-      "edit this relationship",
-      "Relationship type changed",
-    );
-  }
+
   return (
-    <div className="grid grid-cols-[130px_1fr_80px_auto] items-center gap-3 border-b px-2 py-2.5 text-sm">
-      <RelationshipTypeBadge type={edge.type} />
-      <span>
-        {edge.from_concept_id} → {edge.to_concept_id}
-        <br />
-        {evidenceEntityIds.map((id) => (
-          <a key={id} href={`/entities/${id}`} className="mr-2 text-primary underline-offset-4 hover:underline">
-            evidence
-          </a>
-        ))}
-      </span>
-      <span className="text-muted-foreground">{edge.confidence.toFixed(2)}</span>
-      <span className="flex gap-1.5">
-        <Button size="sm" disabled={busy} onClick={() => transition("promote")}>Promote</Button>
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => transition("demote")}>Demote</Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={edit}>Edit</Button>
-        <Button size="sm" variant="destructive" disabled={busy} onClick={() => setConfirming(true)}>Delete</Button>
-      </span>
-      <ConfirmDialog
-        open={confirming}
-        onOpenChange={setConfirming}
-        title="Delete this relationship?"
-        description={`The ${edge.type} relationship ${edge.from_concept_id} → ${edge.to_concept_id} is tombstoned and leaves the candidate queue. You can't undo this from the admin UI.`}
-        confirmLabel="Delete"
-        reason={{ defaultValue: "admin review" }}
-        busy={busy}
-        onConfirm={(reason) => void remove(reason)}
-      />
-    </div>
+    <li>
+      <article
+        ref={rowRef}
+        tabIndex={current ? 0 : -1}
+        aria-labelledby={sentenceId}
+        aria-describedby={error ? errorId : undefined}
+        onFocus={onFocusRow}
+        className={cn(
+          "flex flex-col gap-2 rounded-md px-1 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:flex-row md:items-start",
+          selected && "bg-accent/40",
+        )}
+      >
+        <div className="flex min-w-0 flex-1 gap-3">
+          {onToggle ? (
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={() => {}}
+              onClick={(event) => onToggle(event.shiftKey)}
+              aria-label={`Select: ${sentence}`}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-brand"
+            />
+          ) : null}
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <p id={sentenceId} className="break-words text-sm">
+              {name(edge.from_concept_id, edge.from_concept_name)} {relationshipPhrase(edge.type)}{" "}
+              {name(edge.to_concept_id, edge.to_concept_name)}
+            </p>
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted">
+              <RelationshipTypeBadge type={edge.type} />
+              {typeDescription ? <span className="min-w-0 break-words">{typeDescription}</span> : null}
+            </p>
+            {descriptions.length ? (
+              <dl className="space-y-0.5 text-xs text-fg-muted">
+                {descriptions.map(([label, text]) => (
+                  <div key={label} className="line-clamp-2 break-words">
+                    <dt className="inline font-medium text-fg">{label}: </dt>
+                    <dd className="inline">{text}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
+            <EvidenceQuote evidence={edge.evidence ?? []} />
+            {error ? (
+              <p id={errorId} className="text-xs text-danger-fg">
+                {error}
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <div className={cn("flex flex-wrap items-center gap-1.5 md:shrink-0 md:justify-end", onToggle && "pl-7 md:pl-0")}>
+          {showConfidence ? <ConfidenceBar value={edge.confidence} className="mr-1" /> : null}
+          {onPromote ? (
+            <Button size="sm" disabled={busy} onClick={onPromote}>
+              Promote
+            </Button>
+          ) : null}
+          {onReject ? (
+            <Button size="sm" variant="outline" disabled={busy} onClick={onReject}>
+              Reject
+            </Button>
+          ) : null}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="ghost" aria-label={`More actions: ${sentence}`} className="px-2">
+                <MoreHorizontal className="h-4 w-4" aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {onEditType ? <DropdownMenuItem onSelect={onEditType}>Edit type</DropdownMenuItem> : null}
+              <DropdownMenuItem asChild>
+                <Link href={`/graph?tab=map&focus=${encodeURIComponent(edge.from_concept_id)}&candidates=1`}>Open in map</Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void copyIds()}>Copy IDs</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </article>
+    </li>
   );
 }

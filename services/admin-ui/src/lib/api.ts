@@ -13,7 +13,9 @@ import type {
   IngestionRunPage,
   ConceptDetail,
   ConceptListItem,
-  RelationshipEdge,
+  EdgeFacets,
+  EdgeListItem,
+  EdgeSort,
   RelationshipType,
   TraverseResponse,
   VectorSearchResponse,
@@ -384,23 +386,29 @@ export async function getGraphConcept(id: string): Promise<ConceptDetail | null>
   return (await res.json()) as ConceptDetail;
 }
 
-export interface GraphEdgeItem extends RelationshipEdge {
-  evidence_entity_ids?: string[];
+export type GraphEdgeItem = EdgeListItem;
+
+export interface GraphEdgeList extends GraphList<GraphEdgeItem> {
+  facets?: EdgeFacets;
 }
 
 export async function listGraphEdges(params: {
   state?: string;
   type?: string;
+  document_id?: string;
+  extractor_version?: string;
+  sort?: EdgeSort;
+  include?: "facets";
   limit?: number;
   offset?: number;
-} = {}): Promise<GraphList<GraphEdgeItem>> {
+} = {}): Promise<GraphEdgeList> {
   const qs = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== "") qs.set(key, String(value));
   }
   const res = await graphRead(`/graph/edges?${qs}`, "view relationships");
   if (!res.ok) return { items: [], total: 0 };
-  return (await res.json()) as GraphList<GraphEdgeItem>;
+  return (await res.json()) as GraphEdgeList;
 }
 
 export interface TraverseParams {

@@ -16,7 +16,7 @@ import { handOverFocus } from "@/lib/focus";
 import { markPlatform } from "@/lib/platform";
 import { MAIN_ID, SIGNOUT_FORM_ID, type ShellUser, shellOffset, writeCollapsedCookie } from "@/lib/shell";
 import { ShellContext } from "@/lib/shell-context";
-import { type ShortcutAction, useShortcuts } from "@/lib/shortcuts";
+import { type ShortcutAction, sendCandidateCommand, useShortcuts } from "@/lib/shortcuts";
 
 const DESKTOP = "(min-width: 768px)";
 
@@ -113,6 +113,8 @@ export function AppShell({ children, user = null, open = false, initialCollapsed
       case "shortcuts":
         openShortcuts();
         return;
+      case "candidate":
+        return sendCandidateCommand(action.command);
     }
   });
 

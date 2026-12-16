@@ -195,7 +195,7 @@ Every graph route answers for the caller only. Each concept and edge is built fr
 | `GET /graph/vocab` · `POST /graph/vocab` · `PATCH /graph/vocab/{name}` · `POST /graph/vocab/{name}/deprecate` | Relationship vocabulary (the same for every caller) |
 | `GET /graph/concepts?state=&search=&kind_id=&unkinded=&limit=&offset=` · `GET /graph/concepts/{id}` | Concept list and search, optionally by kind or only unkinded concepts; one concept with its sources and confirmed and candidate neighbours |
 | `POST /graph/concepts/{id}/promote` · `/demote` · `PATCH` · `DELETE /graph/concepts/{id}` · `POST /graph/concepts/merge` | Concept review: confirm, back to candidate, edit (including `kind_id`, or `null` to clear it), tombstone, merge |
-| `GET /graph/edges?state=&type=&limit=&offset=` | Relationship edges by state (tombstoned edges are never listed), ordered by confidence |
+| `GET /graph/edges?state=&type=&document_id=&extractor_version=&sort=&include=&limit=&offset=` | Relationship edges by state (tombstoned edges are never listed), with both concepts named; filters, sort and counts are described below |
 | `POST /graph/edges/{id}/promote` · `/demote` · `PATCH` · `DELETE /graph/edges/{id}` | Edge review; `DELETE` tombstones |
 | `GET /graph/traverse?concept_id=&depth=&types=&limit=&include_candidates=` | Neighbourhood traversal (depth 1–4, default 2; the map offers 1–3) |
 | `GET /graph/kinds?state=&limit=&offset=` · `GET /graph/kinds/{id}` | Concept kinds (default states `confirmed,candidate`); one kind with its name, definition, confirmed aliases, and for writers its candidate aliases |
@@ -219,6 +219,14 @@ What each caller gets:
 - **Lists.** `GET /graph/concepts` and `GET /graph/edges` read at most `OPENCG__GRAPH__LIST_SCAN_LIMIT` matching rows (default 1,000) and page over the ones you can see. `total` counts those visible rows, and `has_more` is `true` when more remain after this page. Narrow the search to reach rows past the limit.
 - **Communities.** `GET /graph/traverse` nodes and `GET /graph/concepts/{id}` carry `community_id`, a view ID that belongs to your view of the community and is not stored anywhere. Traversal also returns `communities: [{id, label, size}]` for the groups its nodes belong to, and concept detail returns `community: {id, label, size} | null`. Size counts only the members you can see, and no route returns a total. A `summary` is `null` unless summaries are on and every document behind it is readable by you. A hidden or missing concept gives the same `404` as `GET /graph/concepts/{id}`.
 - **Policy outage.** When OPA can't decide, every graph route returns `503` with `{"detail": {"code": "policy_unavailable", "message": "access policy unavailable"}}` and no graph data.
+
+**Listing edges.** Each item of `GET /graph/edges` is the edge plus `from_concept_name`, `to_concept_name`, their descriptions (`from_concept_description`, `to_concept_description`, or `null`) and `evidence`, built from your readable documents as on concept detail. Reviewing candidates needs no second request.
+
+- **Filters.** `type` keeps one relationship type. `document_id` keeps edges with readable evidence in that document, and `extractor_version` keeps edges whose newest readable evidence came from that extractor. A document you can't read matches nothing, exactly as an unknown ID.
+- **Sort.** `confidence` (the default) puts the highest first, `newest` the most recently created, and `type` groups by relationship type. `document` orders by each edge's first readable document, by title and then by position in it, so a reviewer reads one document's relationships together. Any other value is a `400`.
+- **Counts.** `include=facets` adds `facets` to the response. `types` and `extractors` are `[{value, count}]`. `documents` is `[{value, title, count, grouped}]` in `sort=document` order, where `count` is edges with any evidence there and `grouped` is edges listed under it. Each list applies every filter but its own, so you can see where else to go. `grouped`, `confidence_min` and `confidence_max` apply all of them.
+
+Counts and totals cover the visible rows in the scan window. With `include=facets` the window is read before the `type` and `document_id` filters, so on a large graph a filter may reach fewer rows than it does without counts.
 
 **Importing a semantic model.** `POST /graph/import/ossie` needs the `graph.import` permission (admin only by default). Send the model's YAML or JSON text as `document` and a `classification`, which has no default; you must be able to read that classification, and the model's current one if it was imported before. [`ARCHITECTURE.md`](./ARCHITECTURE.md#importing-a-semantic-model) explains what each part of the model becomes.
 

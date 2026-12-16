@@ -186,6 +186,40 @@ async def test_uses_authoritative_concept_ids_after_dedupe_conflict():
 
 
 @pytest.mark.asyncio
+async def test_re_extraction_keeps_a_rejected_candidate_tombstoned():
+    # Pins today's behaviour (redesign-admin-graph-and-vectors, task 3.6): the
+    # text writer's upsert never touches `state`, so a candidate rejected in
+    # review (tombstoned) stays tombstoned when the same triple is extracted
+    # again. It still gains the chunk as evidence, and the graph mirror keeps
+    # the stored state.
+    conn = _Conn(
+        returned_edges=[{"edge_id": "rejected-edge", "state": "tombstoned", "confidence": 0.9}]
+    )
+    await write_text_graph(
+        catalog=_catalog(conn),
+        tenant="default",
+        chunk_entity_id="chunk-1",
+        result=_result(),
+        extractor_version="text-extractor/test",
+        **BINDING,
+    )
+
+    upsert = next(
+        sql for sql, _ in conn.statements if "INSERT INTO opencg.relationship_edge" in sql
+    )
+    conflict = upsert.split("ON CONFLICT", 1)[1]
+    assert "state" not in conflict.replace("RETURNING edge_id::text, state", "")
+    evidence = next(
+        args for sql, args in conn.statements if "INSERT INTO opencg.relationship_evidence" in sql
+    )
+    assert evidence[0] == "rejected-edge"
+    edge_reflection = next(
+        args[0] for sql, args in conn.statements if "MERGE (source)-[edge:depends_on" in sql
+    )
+    assert '"state": "tombstoned"' in edge_reflection
+
+
+@pytest.mark.asyncio
 async def test_invalid_vocabulary_name_rolls_back_transaction():
     conn = _Conn()
     result = _result()

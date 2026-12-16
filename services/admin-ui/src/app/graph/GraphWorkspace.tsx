@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type ComponentProps, type ReactNode } from "react";
+import { GraphTabs, type GraphTab } from "@/components/GraphTabs";
 import { GraphConceptPanel } from "./GraphConceptPanel";
 import { GraphExplorer } from "./GraphExplorer";
 
@@ -14,16 +15,20 @@ export function GraphWorkspace({
   tab,
   canWrite,
   initialCommunity,
-  tabs,
   explorer,
+  mapNote = null,
+  mapStart = null,
   children,
 }: {
-  tab: string;
+  tab: GraphTab;
   canWrite: boolean;
   /** A concept id whose whole community the Map opens on (the shared link). */
   initialCommunity: string | null;
-  tabs: ReactNode;
   explorer: ExplorerProps;
+  /** Why the Map opened the way it did, shown above it. */
+  mapNote?: string | null;
+  /** Shown instead of the Map when there is nothing to draw yet. */
+  mapStart?: ReactNode;
   /** The content of every tab except the Map. */
   children: ReactNode;
 }) {
@@ -31,17 +36,17 @@ export function GraphWorkspace({
   return (
     <>
       <GraphConceptPanel tab={tab} canWrite={canWrite} onShowCommunity={setCommunityOf} />
-      <div className="space-y-4">
-        {tabs}
+      <GraphTabs tab={tab}>
         {tab === "map" ? (
-          <div>
-            <h2 className="mb-2 text-lg font-semibold">Map</h2>
-            <GraphExplorer {...explorer} communityOf={communityOf} onCommunityChange={setCommunityOf} />
+          <div className="space-y-2">
+            <h2 className="text-lg font-semibold">Map</h2>
+            {mapNote ? <p className="text-sm text-fg-muted">{mapNote}</p> : null}
+            {mapStart ?? <GraphExplorer {...explorer} communityOf={communityOf} onCommunityChange={setCommunityOf} />}
           </div>
         ) : (
           children
         )}
-      </div>
+      </GraphTabs>
     </>
   );
 }

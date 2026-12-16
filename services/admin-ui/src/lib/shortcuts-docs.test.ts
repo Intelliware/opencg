@@ -18,6 +18,7 @@ function docKeys(keys: string): string {
         return `\`⌘${key}\` or \`Ctrl+${key}\``;
       }
       if (step === "esc") return "`Esc`";
+      if (step.startsWith("shift+")) return `\`Shift+${step.slice("shift+".length).toUpperCase()}\``;
       return `\`${step.toUpperCase()}\``;
     })
     .join(" then ");
@@ -51,5 +52,6 @@ describe("docs/ADMIN_UI.md's keyboard shortcut table", () => {
     expect(docKeys("g o")).toBe("`G` then `O`");
     expect(docKeys("esc")).toBe("`Esc`");
     expect(docKeys("/")).toBe("`/`");
+    expect(docKeys("shift+x")).toBe("`Shift+X`");
   });
 });

@@ -18,7 +18,7 @@ On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow ra
 | Page | What you can do there |
 |---|---|
 | Overview (`/`) | See recent queries, entity and candidate-edge counts, connectors and the top sources at a glance |
-| Graph (`/graph`) | Explore an interactive map of the knowledge graph, search concepts, review candidate edges and edit the relationship vocabulary |
+| Graph (`/graph`) | Explore an interactive map of the knowledge graph, browse concepts, review the relationships the extractor suggested and edit the relationship vocabulary |
 | Vectors (`/vectors`) | Search the catalogue by meaning, and see each hit's score, source and snippet |
 | Entities (`/entities`) | Browse and filter entities, open one for its detail and lineage, or tombstone it |
 | Queries (`/queries`) | Read the audit log of recent retrievals: tokens, cost, the principal, latency and the assembled context |
@@ -30,9 +30,37 @@ On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow ra
 
 Help and status isn't in the sidebar. Reach it from the user menu, the palette, the `G` then `H` shortcut, or the "Check service status" link on an error page.
 
+## The Graph page
+
+The knowledge graph is the set of concepts openCG extracted from your documents and the relationships between them, such as "Ledger uses General ledger". The Graph page has four tabs: Map, Concepts, Candidates and Vocabulary. Move between them with the arrow keys, then press `Enter` to open one. Each tab has its own address, such as `/graph?tab=candidates`, so you can bookmark or share it.
+
+### The map
+
+The map draws one concept and its neighbours. When you open it without choosing a concept, it starts on the concept that appears most often among the 50 strongest confirmed relationships. If nothing is confirmed yet, it does the same with candidates, shows them, and says so. If the graph has no relationships at all, it lists a few concepts to start from instead.
+
+Beside the map, a list names every concept it shows, with how many connections each has. Choosing a concept in the list, a node on the map or a result in the map's search moves the map there and opens the concept panel. A key under the toolbar explains the solid lines (confirmed) and the dashed ones (candidates), and the "Show candidate relationships" switch adds or hides the dashed ones.
+
+### Concepts and vocabulary
+
+The Concepts tab lists concepts 50 at a time, with Previous and Next at the bottom and the page number in the address. Search by name, and click a row to open the concept panel. The Vocabulary tab lists the relationship types the extractor may use; admins can add one, edit its description or deprecate it.
+
+### Reviewing candidates
+
+A candidate is a relationship the extractor suggested but nobody has confirmed. The Candidates tab is where you review them. Each one reads as a sentence, such as "Ledger uses General ledger", followed by what the relationship type means, what both concepts are, and the passage from your documents that supports it. Click either concept's name to open it in the concept panel.
+
+Candidates are grouped by the document they came from, so you can review one document's suggestions together; a group that carries on from the previous page says "continued". Filter by relationship type, source document or extractor, or sort by confidence, newest or type. Each choice shows how many candidates it matches, and the filters stay in the address. Confidence shows as a bar on each row. When every candidate has the same confidence, the bars are hidden and a note says so, because the evidence is then the better guide.
+
+As an admin, you review with three actions:
+
+- **Promote** confirms the relationship, so it appears on the map.
+- **Reject** removes it from the queue after you confirm. It's kept, tombstoned, with the reason "rejected in candidate review", and the audit log records who rejected it.
+- **More actions** has Edit type (choose another relationship type), Open in map and Copy IDs.
+
+To review many at once, tick their boxes, Shift-click to select a range, or use "Select all" on a group. A bar then offers Promote selected and Reject selected; rejecting asks once for the whole selection. If some fail, a single message counts what worked and what didn't, and the failed rows stay selected with the reason beside them. When nothing is left, the tab says "Nothing to review" and links to the map. You can also review from the keyboard; see [Keyboard shortcuts](#keyboard-shortcuts).
+
 ## The concept panel
 
-A concept is a term the knowledge graph extracted from your documents, such as a product, a team or a policy. Clicking a concept on the Graph page opens its details in a panel on the right, over the page you were on, so you keep your place in the list or map. Concepts open the panel from a node on the map, the map's search, and a row on the Concepts tab.
+A concept is a term the knowledge graph extracted from your documents, such as a product, a team or a policy. Clicking a concept on the Graph page opens its details in a panel on the right, over the page you were on, so you keep your place in the list or map. Concepts open the panel from a node on the map, the map's search and concept list, a row on the Concepts tab, and either name in a candidate.
 
 The panel shows, for the concept:
 
@@ -140,6 +168,7 @@ It holds these commands:
 
 - **Go to** each page, including Help and status.
 - **Start a git ingestion run:** opens the Ingestion page with the repository URL field focused.
+- **Browse concepts**, **Review candidate relationships** and **Manage relationship types:** open the Graph page's Concepts, Candidates and Vocabulary tabs.
 - **Switch to light, dark or system theme.**
 - **Collapse or expand sidebar**, and **Keyboard shortcuts.**
 - **Sign out**, when you're signed in.
@@ -167,12 +196,19 @@ Press `?` anywhere outside a text field to see this list in the admin UI.
 | `[` | Collapse or expand the sidebar |
 | `?` | Show keyboard shortcuts |
 | `Esc` | Close the open dialog, palette or drawer |
+| `J` | Next candidate |
+| `K` | Previous candidate |
+| `P` | Promote the current candidate |
+| `R` | Reject the current candidate |
+| `X` | Select or clear the current candidate |
+| `Shift+X` | Select from the last selected candidate to the current one |
 
 How they behave:
 
 - **Sequences:** for the "Go to" shortcuts, press `G`, let go, then press the second key within one second.
 - **Fields are safe:** single-key shortcuts never fire while you're typing in a field, so typing "ge" in a search box stays text. `⌘K`, `Ctrl+K` and `Esc` work everywhere.
 - **The page search:** `/` works on pages with a search field: Vectors, the graph's map and its Concepts tab. Elsewhere the key does what your browser normally does with it.
+- **Candidate review:** `J`, `K`, `P`, `R` and `X` work only on the graph's Candidates tab. `R` asks you to confirm before it rejects.
 - **Turning them off:** if you use speech input or your screen reader's own single-key commands, switch off "Single-key shortcuts" in the shortcuts dialog. This browser remembers the setting, and `⌘K`, `Ctrl+K` and `Esc` keep working.
 
 ## Themes

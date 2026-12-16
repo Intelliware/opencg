@@ -6,9 +6,9 @@ import type {
   AuditRecord,
   ConceptDetail,
   ConceptListItem,
+  EdgeListItem,
   EntityListItem,
   EntityListResponse,
-  RelationshipEdge,
   RelationshipType,
   RetrievalResponse,
   VectorSearchResponse,
@@ -39,7 +39,7 @@ function currentRun(): Run {
   };
 }
 
-export type CandidateEdge = RelationshipEdge & { evidence_entity_ids: string[] };
+export type CandidateEdge = EdgeListItem;
 
 type Headers = Record<string, string>;
 

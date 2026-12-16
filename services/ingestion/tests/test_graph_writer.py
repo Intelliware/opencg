@@ -202,6 +202,33 @@ async def test_ambiguous_edge_lands_candidate():
 
 
 @pytest.mark.asyncio
+async def test_rewriting_an_edge_overwrites_its_state_even_when_tombstoned():
+    # Pins today's behaviour (redesign-admin-graph-and-vectors, task 3.6): the
+    # code writer's upsert sets the stored state to the extracted one, so a
+    # relationship rejected in candidate review (tombstoned) comes back when the
+    # file is re-ingested; `tombstoned_at` is left as it was.
+    conn = _Conn()
+    result = {
+        "nodes": [
+            {"id": "a", "label": "A()", "file_type": "code", "_origin": "ast", **_LOC},
+            {"id": "b", "label": "B()", "file_type": "code", "_origin": "ast", **_LOC},
+        ],
+        "edges": [{"source": "a", "target": "b", "relation": "calls", "confidence": "AMBIGUOUS"}],
+    }
+    await write_code_graph(
+        catalog=_store_with(conn),
+        tenant="t",
+        file_entity_id="file-uuid",
+        graphify_result=result,
+        **BINDING,
+    )
+    upsert = next(s for s, _ in conn.statements if "INSERT INTO opencg.relationship_edge" in s)
+    conflict = upsert.split("ON CONFLICT", 1)[1]
+    assert "state = EXCLUDED.state" in conflict
+    assert "tombstoned_at" not in conflict
+
+
+@pytest.mark.asyncio
 async def test_inferred_edge_confirmed_at_lower_confidence():
     conn = _Conn()
     catalog = _store_with(conn)

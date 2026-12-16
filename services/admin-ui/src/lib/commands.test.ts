@@ -10,6 +10,9 @@ import { SHORTCUTS } from "./shortcuts";
  * from the typed text, so they are checked against `handoffCommands`.
  */
 const REQUIRED_ACTIONS: Record<string, string> = {
+  "browse concepts": "browse-concepts",
+  "review candidate relationships": "review-candidates",
+  "manage relationship types": "manage-vocabulary",
   "start a git ingestion run": "start-ingestion",
   "switch theme to light": "theme-light",
   "switch theme to dark": "theme-dark",
@@ -119,6 +122,17 @@ describe("hand-off commands", () => {
 
   it("encode text that would otherwise break the query string", () => {
     expect(handoffCommands("a&b=c #1")[0].href).toBe("/vectors?q=a%26b%3Dc%20%231");
+  });
+});
+
+describe("the graph commands", () => {
+  it.each([
+    ["browse-concepts", "Browse concepts", "/graph?tab=concepts"],
+    ["review-candidates", "Review candidate relationships", "/graph?tab=candidates"],
+    ["manage-vocabulary", "Manage relationship types", "/graph?tab=vocabulary"],
+  ])("%s opens its graph tab", (id, title, href) => {
+    expect(command(id).title).toBe(title);
+    expect(command(id).href).toBe(href);
   });
 });
 

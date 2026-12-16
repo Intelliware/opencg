@@ -90,6 +90,8 @@ describe("the help page", () => {
     const html = await page();
     expect(html).toContain("Open or close the command palette");
     expect(html).toContain("Go to Help and status");
+    expect(html).toContain("Candidate review");
+    expect(html).toContain("Promote the current candidate");
     expect(html).toMatch(/href="https:\/\/github\.com[^"]*DEMO\.md#3-connect-an-ai-tool"[^>]*target="_blank"/);
     expect(html).toContain("(external, opens GitHub in a new tab)");
   });

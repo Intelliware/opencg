@@ -4,6 +4,7 @@ import { useId } from "react";
 
 import { Kbd } from "@/components/Kbd";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
 import { useReturnFocus } from "@/lib/focus";
 import { SHORTCUTS, type Shortcut, useSingleKeysOn, writeSingleKeysOn } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -47,7 +48,7 @@ export function ShortcutsDialog({ open, onOpenChange }: ShortcutsDialogProps) {
   );
 }
 
-const GROUPS: Shortcut["group"][] = ["Navigation", "General"];
+const GROUPS: Shortcut["group"][] = ["Navigation", "General", "Candidate review"];
 
 /** The shortcut map as a list, grouped. The help page shows the same list. */
 export function ShortcutList({ className }: { className?: string }) {
@@ -99,25 +100,13 @@ export function SingleKeyToggle() {
           <Kbd keys="mod+k" /> and <Kbd keys="esc" /> keep working.
         </p>
       </div>
-      <span className="relative mt-0.5 inline-flex shrink-0">
-        <input
-          id={`${hintId}-switch`}
-          type="checkbox"
-          role="switch"
-          checked={on}
-          aria-describedby={hintId}
-          onChange={(event) => writeSingleKeysOn(event.target.checked)}
-          className="peer absolute inset-0 z-10 cursor-pointer opacity-0"
-        />
-        <span
-          aria-hidden
-          className="h-6 w-11 rounded-full border border-border-strong bg-muted transition-colors peer-checked:border-brand peer-checked:bg-brand peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background"
-        />
-        <span
-          aria-hidden
-          className="pointer-events-none absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-fg-muted shadow-1 transition-transform peer-checked:translate-x-5 peer-checked:bg-fg-on-brand"
-        />
-      </span>
+      <Switch
+        id={`${hintId}-switch`}
+        checked={on}
+        aria-describedby={hintId}
+        onChange={(event) => writeSingleKeysOn(event.target.checked)}
+        className="mt-0.5"
+      />
     </div>
   );
 }

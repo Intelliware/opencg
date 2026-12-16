@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 export type PageSkeletonProps =
   /** A list page's body: a filter bar and rows. */
   | { variant: "table"; rows?: number; filters?: boolean }
-  /** The graph map: its tab bar, toolbar and the canvas at its final height. */
+  /** The graph map under its tabs: the heading, toolbar and the canvas at its final height. */
   | { variant: "canvas" }
   /** A detail page's body: the field card and its sections. */
   | { variant: "detail" }
@@ -77,8 +77,7 @@ function Variant(props: PageSkeletonProps) {
       );
     case "canvas":
       return (
-        <div className="space-y-4">
-          <Skeleton className="h-9 w-80 max-w-full rounded-lg" />
+        <div className="space-y-3">
           <Skeleton className="h-7 w-24" />
           <Skeleton className="h-9 w-full max-w-md" />
           <Skeleton className="h-[560px] w-full rounded-lg" />
