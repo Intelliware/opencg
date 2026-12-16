@@ -39,6 +39,8 @@ LEGAL_PHRASE="lgl$(printf '%s' "$RUN_ID" | tr -dc '0-9')"
 VERSIONS_RUN_ID="$RUN_ID-versions"
 VERSIONS_PREFIX="$(fixture_prefix "$VERSIONS_RUN_ID")"
 VERSIONS_PHRASE="ver$(printf '%s' "$RUN_ID" | tr -dc '0-9')"
+# A fourth copy, ingested over HTTP so its run is recorded (durable run history).
+RUNS_RUN_ID="$RUN_ID-runs"
 # One-word run tokens: every chunk of a copy carries its token, and every query
 # that asserts on a copy's content includes it (design D1).
 RUN_TOKEN="$(fixture_token "$RUN_ID")"
@@ -64,6 +66,11 @@ STAGE_TIMER=""
 OVERALL_TIMER=""
 STAGE_LOG=""
 PRUNE_PENDING=0
+# Set while ingestion runs on the chat stub (the durable-runs step); cleanup()
+# puts it back on the smoke configuration.
+INGESTION_ON_STUB=0
+# Quoted run IDs the durable-runs step recorded and has not deleted yet.
+DURABLE_RUN_IDS=""
 
 say() { printf '\n\e[1;36m▌ %s\e[0m\n' "$*"; }
 pass() { printf '✓ %s\n' "$*"; }
@@ -212,6 +219,13 @@ cleanup() {
   fixture_remove "$LINKS_RUN_ID"
   fixture_remove "$LINKS_LEGAL_RUN_ID"
   fixture_remove "$VERSIONS_RUN_ID"
+  fixture_remove "$RUNS_RUN_ID"
+  if [ "$INGESTION_ON_STUB" = 1 ]; then
+    "${COMPOSE[@]}" up -d --no-deps --force-recreate ingestion >/dev/null 2>&1 || true
+  fi
+  if [ -n "$DURABLE_RUN_IDS" ]; then
+    psql_value "DELETE FROM opencg.ingestion_run WHERE run_id IN ($DURABLE_RUN_IDS)" >/dev/null 2>&1 || true
+  fi
   dcr_cleanup
   auth_cleanup
   if [ -n "$OVERALL_TIMER" ]; then
@@ -2157,6 +2171,102 @@ case "$OTEL_ENDPOINT_NORMALIZED" in
     pass "collector received code/text extraction spans with token attributes"
     ;;
 esac
+
+# Durable run history. The CLI ingests above are not recorded as runs, so two
+# runs start over HTTP: one over a fixture copy, and one over a missing path
+# that fails at the clone (a second run, so a one-run page has a next_before on
+# a fresh volume). An HTTP run uses the service's own chat settings, so
+# ingestion runs on the chat stub (the e2e overlay) until the restart puts it
+# back. Recreating ingestion empties its multiprocess metrics, so this comes
+# after the /metrics checks. The copy's catalogue rows go with the next prune.
+say "Durable run history: start two git runs over HTTP"
+STUB_COMPOSE=("${COMPOSE[@]}")
+if [ "${OPENCG_E2E:-0}" != "1" ]; then
+  STUB_COMPOSE+=(-f "$ROOT/infra/compose/docker-compose.e2e.yml")
+fi
+INGESTION_ON_STUB=1
+"${STUB_COMPOSE[@]}" up -d --wait --no-deps ingestion || fail "could not recreate ingestion on the chat stub"
+fixture_create "$RUNS_RUN_ID" stub || fail "could not create the $RUNS_RUN_ID fixture copy"
+# start_git_run REPO_URL: POST /ingestion/git/run as the smoke account; print the run ID.
+start_git_run() {
+  acurl -fsS -X POST "$PIPELINE_URL/ingestion/git/run" \
+    -H 'content-type: application/json' -d "{\"repo_url\": \"$1\"}" | python3 -c '
+import json, re, sys
+run_id = json.load(sys.stdin)["run_id"]
+assert re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", run_id), run_id
+print(run_id)
+'
+}
+# recorded_run RUN_ID: the run as GET /ingestion/runs/recent lists it,
+# status|parents|chunks|tombstoned|embed_errors|has_error; fails when unlisted.
+recorded_run() {
+  acurl -fsS "$PIPELINE_URL/ingestion/runs/recent" | python3 -c '
+import json, sys
+run = next((r for r in json.load(sys.stdin) if r["run_id"] == sys.argv[1]), None)
+if run is None:
+    raise SystemExit(1)
+fields = [run[k] for k in ("status", "parents", "chunks", "tombstoned", "embed_errors")]
+print("|".join(str(f) for f in fields + [bool(run["error"])]))
+' "$1"
+}
+runs_finished() {
+  DURABLE_OK="$(recorded_run "$DURABLE_OK_ID")" || return 1
+  DURABLE_MISSING="$(recorded_run "$DURABLE_MISSING_ID")" || return 1
+  case "${DURABLE_OK%%|*} ${DURABLE_MISSING%%|*}" in
+    *queued* | *running*) return 1 ;;
+  esac
+}
+RUNS_REPO="$(fixture_dir "$RUNS_RUN_ID")"
+DURABLE_OK_ID="$(start_git_run "$RUNS_REPO")" || fail "POST /ingestion/git/run over $RUNS_REPO failed"
+DURABLE_RUN_IDS="'$DURABLE_OK_ID'"
+DURABLE_MISSING_ID="$(start_git_run "$RUNS_REPO-missing")" || fail "POST /ingestion/git/run over $RUNS_REPO-missing failed"
+DURABLE_RUN_IDS="$DURABLE_RUN_IDS, '$DURABLE_MISSING_ID'"
+DURABLE_OK=""
+DURABLE_MISSING=""
+wait_until "$SMOKE_INGEST_TIMEOUT_SECONDS" runs_finished \
+  || fail "the HTTP runs did not finish within ${SMOKE_INGEST_TIMEOUT_SECONDS}s: $DURABLE_OK_ID=${DURABLE_OK:-unlisted} $DURABLE_MISSING_ID=${DURABLE_MISSING:-unlisted}"
+IFS='|' read -r OK_STATUS OK_PARENTS OK_CHUNKS _ <<<"$DURABLE_OK"
+[ "$OK_STATUS" = succeeded ] && [[ "$OK_PARENTS" =~ ^[1-9][0-9]*$ ]] && [[ "$OK_CHUNKS" =~ ^[1-9][0-9]*$ ]] \
+  || fail "run $DURABLE_OK_ID over $RUNS_REPO ended as $DURABLE_OK (want succeeded with parents and chunks)"
+[ "${DURABLE_MISSING%%|*}" = failed ] && [ "${DURABLE_MISSING##*|}" = True ] \
+  || fail "run $DURABLE_MISSING_ID over a missing path ended as $DURABLE_MISSING (want failed with an error)"
+pass "run $DURABLE_OK_ID succeeded (parents=$OK_PARENTS chunks=$OK_CHUNKS); run $DURABLE_MISSING_ID over a missing path failed with an error"
+
+say "Durable run history: the runs survive an ingestion restart"
+"${COMPOSE[@]}" up -d --wait --no-deps --force-recreate ingestion || fail "could not restart ingestion"
+INGESTION_ON_STUB=0
+wait_until 60 sh -c "curl -fsS '$INGESTION_URL/readyz' >/dev/null 2>&1" \
+  || fail "ingestion /readyz is not ready within 60s of the restart"
+AFTER_OK="$(recorded_run "$DURABLE_OK_ID")" \
+  || fail "after the restart GET /ingestion/runs/recent no longer lists $DURABLE_OK_ID"
+AFTER_MISSING="$(recorded_run "$DURABLE_MISSING_ID")" \
+  || fail "after the restart GET /ingestion/runs/recent no longer lists $DURABLE_MISSING_ID"
+[ "$AFTER_OK" = "$DURABLE_OK" ] || fail "after the restart run $DURABLE_OK_ID reads $AFTER_OK (was $DURABLE_OK)"
+[ "$AFTER_MISSING" = "$DURABLE_MISSING" ] \
+  || fail "after the restart run $DURABLE_MISSING_ID reads $AFTER_MISSING (was $DURABLE_MISSING)"
+pass "ingestion recreated and ready; /ingestion/runs/recent still lists both runs with their status and counts ($AFTER_OK)"
+
+say "Durable run history: GET /ingestion/runs pages with next_before"
+PAGE_ONE="$(acurl -fsS "$PIPELINE_URL/ingestion/runs?limit=1")" || fail "GET /ingestion/runs?limit=1 failed"
+NEXT_BEFORE="$(printf '%s' "$PAGE_ONE" | python3 -c '
+import json, sys
+page = json.load(sys.stdin)
+assert len(page["runs"]) == 1 and page["next_before"], page
+print(page["next_before"])
+')" || fail "GET /ingestion/runs?limit=1 did not return one run and a next_before: $PAGE_ONE"
+PAGE_TWO="$(acurl -fsS -G "$PIPELINE_URL/ingestion/runs" \
+  --data-urlencode limit=1 --data-urlencode "before=$NEXT_BEFORE")" \
+  || fail "GET /ingestion/runs?limit=1&before=<next_before> failed"
+python3 -c '
+import json, sys
+one, two = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+assert len(two["runs"]) == 1, two
+assert two["runs"][0]["run_id"] != one["runs"][0]["run_id"], (one, two)
+' "$PAGE_ONE" "$PAGE_TWO" || fail "the page after next_before is wrong: $PAGE_TWO"
+psql_value "DELETE FROM opencg.ingestion_run WHERE run_id IN ($DURABLE_RUN_IDS)" >/dev/null \
+  || fail "could not delete the smoke's ingestion_run rows"
+DURABLE_RUN_IDS=""
+pass "limit=1 returns one run and a next_before, and the next page holds an older run; the smoke's two run rows are deleted"
 
 if [ "$SMOKE_OBS" = "1" ]; then
   say "Observability: Tempo ready"
