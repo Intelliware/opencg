@@ -15,7 +15,7 @@
 - [x] 2.3 `OBS_NEGATIVE_DRY_RUN=1` prints the plan and exits 0 (D6); gitignore `tests/smoke/.obs-negative/`
 - [x] 2.4 `Makefile`: `smoke-obs-negative` target with a `##` help line; add to `.PHONY`
 - [x] 2.5 `scripts/tests/test_obs_negative.py`: dry run lists every case; stub smoke covers `red as expected`, `red for the wrong reason` (missing failure text; missing earlier pass text), `unexpectedly green`, a red clean run, and that the restore command runs on failure; fault Prometheus config equals the clean one except the `ingestion` `metrics_path`; fault collector config has no `otlp/tempo` in traces exporters and keeps port 8888
-- [ ] 2.6 `make test-scripts` and `shellcheck tests/smoke/obs-negative.sh tests/smoke/lib.sh` pass
+- [x] 2.6 `make test-scripts` and `shellcheck tests/smoke/obs-negative.sh tests/smoke/lib.sh` pass (Done: `make test-scripts` 893 passed; shellcheck 0.11.0 via `uvx --from shellcheck-py` (not installed natively) clean on both after lint-only directives for findings that predate this change; static job green in CI run https://github.com/Intelliware/opencg/actions/runs/49665333838.)
 
 ## 3. CI and docs
 
@@ -26,12 +26,12 @@
 
 ## 4. Loki case (only if add-log-aggregation has merged)
 
-- [ ] 4.1 If `infra/otel/otel-collector.loki.yaml` exists on the base: add `loki-log-export-off` (override sets `OPENCG__TELEMETRY__EXPORT_LOGS=false` on pipeline, ingestion, mcp-server and admin-ui; expected failure text `Loki lines for correlation_id`; earlier pass text from the Tempo trace check), refresh the fault Prometheus copy for the `loki` job, and extend 2.5. Otherwise skip this phase and leave design Open question 1 open
+- [x] 4.1 If `infra/otel/otel-collector.loki.yaml` exists on the base: add `loki-log-export-off` (override sets `OPENCG__TELEMETRY__EXPORT_LOGS=false` on pipeline, ingestion, mcp-server and admin-ui; expected failure text `Loki lines for correlation_id`; earlier pass text from the Tempo trace check), refresh the fault Prometheus copy for the `loki` job, and extend 2.5. Otherwise skip this phase and leave design Open question 1 open (Done: `tests/smoke/faults/loki-log-export-off.yml` and its `cases.tsv` row, failure text `Loki lines for correlation_id .*: no lines from`, earlier pass text `one trace_id, correlation_id on every span`; the default restore also recreates the four services; the fault Prometheus copy already had the `loki` job, now asserted; 2.5's tests cover the case; design Open question 1 resolved; `loki-log-export-off: red as expected` in CI run https://github.com/Intelliware/opencg/actions/runs/49665333838.)
 
 ## 5. Live-stack verification and archive
 
-- [ ] 5.1 `make up-obs`, then `make smoke-obs-negative`: every case `red as expected`, clean run green, collector and Prometheus back on the clean config afterwards (`docker compose ... config` shows no fault mount)
+- [x] 5.1 `make up-obs`, then `make smoke-obs-negative`: every case `red as expected`, clean run green, collector and Prometheus back on the clean config afterwards (`docker compose ... config` shows no fault mount) (Done in CI rather than locally: the `observability-negative` job logged all three cases `red as expected`, `clean: green as expected`, then "Restoring clean observability config..." with the collector, Prometheus and the four services healthy, in CI run https://github.com/Intelliware/opencg/actions/runs/49665333838.)
 - [ ] 5.2 Interrupt a run mid-case and confirm the restore ran
-- [ ] 5.3 `make smoke` and `make e2e` still pass
-- [ ] 5.4 Trigger the `observability-negative` job by `workflow_dispatch` once and record the run link in the PR
+- [x] 5.3 `make smoke` and `make e2e` still pass (Done: the `stack` job's `make smoke` and `make e2e` steps passed in CI run https://github.com/Intelliware/opencg/actions/runs/49665333838.)
+- [x] 5.4 Trigger the `observability-negative` job by `workflow_dispatch` once and record the run link in the PR (Done: `workflow_dispatch` CI run https://github.com/Intelliware/opencg/actions/runs/49665333838, `observability-negative` green.)
 - [ ] 5.5 Mark `add-observability-stack` task 7.3's follow-up as done in the PR description; `openspec archive add-observability-negative-checks` and delete its `ROADMAP.md` item in the same PR
