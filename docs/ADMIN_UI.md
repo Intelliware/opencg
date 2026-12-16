@@ -43,6 +43,28 @@ The panel shows, for the concept:
 Click a concept's name inside a relationship to show that concept in the panel; on the map, the map moves to it as well. The arrow at the top left goes back, up to ten concepts. Admins get Promote, Demote, Edit and Tombstone at the bottom of the panel, and "Merge into…" in its menu, which merges concepts you pick by name into this one. From the Concepts tab, "Open in map" shows the concept on the map.
 
 The panel is part of the page's address, as `concept=<id>`, so you can share a link that opens it. Press Esc, the close button or your browser's Back button to close it; focus returns to what you clicked. A concept you can't see, because it doesn't exist or its documents are hidden from you, shows "Concept not available" and nothing else.
+
+## Searching by meaning on Vectors
+
+The Vectors page finds the passages in your catalogue closest in meaning to what you type, even when they share no words with it. A passage is one chunk of a document, the unit openCG indexes. Each search turns your text into a vector once, then compares it with every passage you may read.
+
+1. Type what you're looking for in "Search the catalogue…", or press `/` to jump there.
+2. Optionally change the number of results, from 1 to 100 (10 by default).
+3. Press **Search**. The results appear with a line such as "10 passages from 8 documents".
+
+Every search is part of the page's address, as `/vectors?q=<text>&k=<number>`, so you can bookmark it or share it with someone who has the same access. Your browser's Back and Forward buttons move between your earlier searches and show their results again without searching a second time. A search link opened from another website only fills in the field: it runs when you press **Search**.
+
+### Reading the results
+
+Each result is one document, in the order of its best passage, so a document appears once even when several of its passages match. A result shows:
+
+- the document's title, which opens its entity page, with its source, classification and location;
+- its best passage, with its rank among all the passages, its score to four decimal places and a "Passage N" link that opens that chunk's entity page;
+- "N more passages from this document", which reveals the document's other matches.
+
+"More like this" on any passage runs a new search for that passage's text, with the same number of results, so you can explore what sits near it. It's an ordinary search, so Back returns you to where you were.
+
+Under the count, the usage line says what the search spent: the embedding model, the provider, the query tokens and the estimated cost, with the cost by provider beneath. Open "What's this?" for a one-line explanation.
 ## Asking a question in Chat
 
 The Chat page shows how openCG builds an answer, so you can check where it came from. It is the first page in the Test group of the sidebar, before [Agent](#running-an-agent). Open it at `/chat`, with `G` then `T`, or with "Ask a question" in the palette; the old address `/sandbox` redirects here. Type a question and press **Ask** (or `Ctrl+Enter`). A chat model reads your question, calls the same retrieval tools an AI tool can call, and answers with citations such as `F1`. It sees only what your account may read.

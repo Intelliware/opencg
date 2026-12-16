@@ -459,6 +459,8 @@ def _usage_for(
 
 
 def _hit_fields(h) -> dict[str, Any]:
+    parent = h.payload.get("parent_entity_id")
+    chunk = h.payload.get("chunk_index")
     return {
         "entity_id": h.entity_id,
         "score": h.score,
@@ -468,6 +470,8 @@ def _hit_fields(h) -> dict[str, Any]:
         "classification": str(h.payload.get("classification", "internal")),
         "snippet": _snippet(h.payload.get("text")),
         "collection": h.collection,
+        "parent_entity_id": str(parent) if parent else None,
+        "chunk_index": chunk if isinstance(chunk, int) and not isinstance(chunk, bool) else None,
     }
 
 
@@ -570,20 +574,7 @@ async def vector_projection(
 
     points = []
     for (rank, h), (x, y) in zip(kept, coords, strict=True):
-        parent = h.payload.get("parent_entity_id")
-        chunk = h.payload.get("chunk_index")
-        points.append(
-            VectorProjectionPoint(
-                **_hit_fields(h),
-                parent_entity_id=str(parent) if parent else None,
-                chunk_index=chunk
-                if isinstance(chunk, int) and not isinstance(chunk, bool)
-                else None,
-                rank=rank,
-                x=x,
-                y=y,
-            )
-        )
+        points.append(VectorProjectionPoint(**_hit_fields(h), rank=rank, x=x, y=y))
     return VectorProjectionResponse(
         method=method,
         query_point=VectorProjectionQueryPoint(x=query_xy[0], y=query_xy[1]),

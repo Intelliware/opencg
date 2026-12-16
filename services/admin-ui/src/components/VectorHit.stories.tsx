@@ -21,10 +21,24 @@ const base = {
     snippet:
       "This notebook walks through how prompt caching works with Anthropic's API, including cache_control on system messages and how to measure cache hit rates against repeated requests.",
     collection: "default__git",
+    parent_entity_id: "5b0c62f4-2a8e-5d4f-9a51-0e7f3c1d2b6a",
+    chunk_index: 2,
   },
 };
 
 export const Default: Story = { args: base };
+
+export const WithMoreLikeThis: Story = {
+  args: { ...base, moreLikeThisHref: "/vectors?q=prompt%20caching&k=10" },
+};
+
+export const WholeDocument: Story = {
+  args: {
+    ...base,
+    hit: { ...base.hit, parent_entity_id: null, chunk_index: null },
+    moreLikeThisHref: "/vectors?q=prompt%20caching&k=10",
+  },
+};
 
 export const Empty: Story = {
   args: {
@@ -56,6 +70,8 @@ export const Error: Story = {
   },
 };
 
-export const WithCallback: Story = {
-  args: { ...base, onShowNeighbours: () => alert("show neighbours") },
+export const Phone: Story = {
+  args: { ...base, moreLikeThisHref: "/vectors?q=prompt%20caching&k=10" },
+  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
 };

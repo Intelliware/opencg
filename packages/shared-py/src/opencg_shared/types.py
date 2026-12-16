@@ -371,6 +371,9 @@ class VectorSearchHit(BaseModel):
     classification: str = "internal"
     snippet: str
     collection: str | None = None
+    # The passage's document and position; both None for a whole-document point.
+    parent_entity_id: str | None = None
+    chunk_index: int | None = None
 
 
 class VectorSearchResponse(BaseModel):
@@ -395,8 +398,6 @@ class VectorProjectionRequest(BaseModel):
 class VectorProjectionPoint(VectorSearchHit):
     """A vector hit with its place on the map; `rank` is its 1-based list position."""
 
-    parent_entity_id: str | None = None
-    chunk_index: int | None = None
     rank: int
     x: float
     y: float

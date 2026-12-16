@@ -25,6 +25,14 @@ function watchClientSearches(page: Page): string[] {
   return urls;
 }
 
+/** The vector search's query token count, which tells two searches' results apart. */
+const queryTokens = (page: Page) =>
+  page
+    .getByTestId("search-usage")
+    .locator("dl > div")
+    .filter({ has: page.locator("dt", { hasText: /^Query tokens$/ }) })
+    .locator("dd");
+
 /** Opens the palette, types, and runs the active result. */
 async function runFromPalette(page: Page, text: string) {
   await openPalette(page);
@@ -105,7 +113,7 @@ test.describe("the command palette", () => {
     await runFromPalette(page, text);
     await expect(page).toHaveURL(`${ADMIN_URL}/vectors?q=${encodeURIComponent(text)}`);
     await expect(page.getByPlaceholder("Search the catalogue…")).toHaveValue(text);
-    await expect(page.getByText(/^\d+ hits?$/)).toBeVisible();
+    await expect(page.getByTestId("vector-count")).toHaveText(/^\d+ passages? from \d+ documents?$/);
     // The server ran the search; the browser did not have to.
     expect(clientSearches).toEqual([]);
   });
@@ -117,13 +125,13 @@ test.describe("the command palette", () => {
     const second = run.id;
     await page.goto(`/vectors?q=${encodeURIComponent(first)}`);
     await expect(page.getByPlaceholder("Search the catalogue…")).toHaveValue(first);
-    const firstSummary = await page.getByText(/^tokens_in: \d+$/).textContent();
+    const firstSummary = await queryTokens(page).textContent();
 
     const clientSearches = watchClientSearches(page);
     await runFromPalette(page, second);
     await expect(page).toHaveURL(`${ADMIN_URL}/vectors?q=${encodeURIComponent(second)}`);
     await expect(page.getByPlaceholder("Search the catalogue…")).toHaveValue(second);
-    await expect(page.getByText(/^tokens_in: \d+$/)).not.toHaveText(firstSummary ?? "");
+    await expect(queryTokens(page)).not.toHaveText(firstSummary ?? "");
     expect(clientSearches).toEqual([]);
   });
 
@@ -132,16 +140,18 @@ test.describe("the command palette", () => {
     await page.goto(`/vectors?q=${encodeURIComponent(handedOff)}`);
     const field = page.getByPlaceholder("Search the catalogue…");
     await expect(field).toHaveValue(handedOff);
-    const handedOffSummary = await page.getByText(/^tokens_in: \d+$/).textContent();
+    const handedOffSummary = await queryTokens(page).textContent();
 
-    // Typed on the page, so the URL keeps the hand-off's q.
+    // A search typed on the page is a URL of its own.
     await field.fill(run.id);
     await page.getByRole("button", { name: "Search", exact: true }).click();
-    await expect(page.getByText(/^tokens_in: \d+$/)).not.toHaveText(handedOffSummary ?? "");
+    await expect(page).toHaveURL(`${ADMIN_URL}/vectors?q=${encodeURIComponent(run.id)}&k=10`);
+    await expect(queryTokens(page)).not.toHaveText(handedOffSummary ?? "");
 
     await runFromPalette(page, handedOff);
+    await expect(page).toHaveURL(`${ADMIN_URL}/vectors?q=${encodeURIComponent(handedOff)}`);
     await expect(field).toHaveValue(handedOff);
-    await expect(page.getByText(/^tokens_in: \d+$/)).toHaveText(handedOffSummary ?? "");
+    await expect(queryTokens(page)).toHaveText(handedOffSummary ?? "");
   });
 
   test("closes with its Close button, for touch screens with no Esc key", async ({ page }) => {

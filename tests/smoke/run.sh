@@ -855,9 +855,12 @@ printf '%s' "$VS" | python3 -c '
 import json, sys
 payload = json.load(sys.stdin)
 prefix = sys.argv[1]
-assert any(item["source_uri"].startswith(prefix) for item in payload["hits"]), payload
+run_hits = [item for item in payload["hits"] if item["source_uri"].startswith(prefix)]
+assert run_hits, payload
+for item in run_hits:
+    assert isinstance(item["parent_entity_id"], str) and isinstance(item["chunk_index"], int), item
 ' "$SOURCE_PREFIX"
-pass "vector search returned a current-run hit"
+pass "vector search returned a current-run hit, naming its document and passage"
 
 say "Vector projection: the map holds the list's hits, in range"
 PROJ_START="$(python3 -c 'import time; print(time.time())')"

@@ -55,6 +55,8 @@ const DEFAULT_STATE = path.join(__dirname, "../e2e/.auth/alice.json");
 const STORAGE_STATE =
   process.env.STORAGE_STATE || (fs.existsSync(DEFAULT_STATE) ? DEFAULT_STATE : undefined);
 
+// The vector page with a rendered result list, as e2e/routes.ts loads it.
+const VECTOR_RESULTS = "/vectors?q=amber-context%20protocol";
 const SIDEBAR = ["/", "/graph", "/vectors", "/entities", "/queries", "/ingestion"];
 const SIDEBAR_NAMES = {
   "/": "Overview",
@@ -118,6 +120,7 @@ async function main() {
     process.exit(2);
   }
   const routes = ["/", "/queries", queryHref, "/vectors", "/entities", entityHref, "/ingestion", "/graph", "/chat", "/agent", "/connect", "/help"];
+  routes.splice(routes.indexOf("/vectors") + 1, 0, VECTOR_RESULTS);
 
   const started = Date.now();
   await Promise.all(
