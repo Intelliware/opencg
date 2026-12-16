@@ -84,6 +84,49 @@ describe("GraphExplorer and the concept panel", () => {
   });
 });
 
+describe("GraphExplorer's text alternative and controls", () => {
+  const explorer = <GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} communityOf={null} onCommunityChange={() => {}} />;
+
+  it("focuses a concept from the list as a node click does, returning focus to the row", async () => {
+    render(explorer);
+    await screen.findByRole("button", { name: "Ledger" });
+    const row = screen.getByRole("button", { name: /^General ledger\s*confirmed/ });
+    fireEvent.click(row);
+    expect(panel.open).toHaveBeenCalledWith("c2", row);
+    expect(new URLSearchParams(window.location.search).get("focus")).toBe("c2");
+    await waitFor(() => expect(traversed.at(-1)).toBe("c2"));
+  });
+
+  it("marks the focused concept in the list", async () => {
+    render(explorer);
+    await screen.findByRole("button", { name: "Ledger" });
+    expect(screen.getByRole("heading", { name: "Concepts on this map (2)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Ledger\s*confirmed/ })).toHaveAttribute("aria-current", "true");
+  });
+
+  it("summarises the canvas in its label", async () => {
+    render(explorer);
+    await screen.findByRole("button", { name: "Ledger" });
+    expect(screen.getByRole("img", { name: "Map of 2 concepts and 0 relationships around Ledger" })).toBeInTheDocument();
+  });
+
+  it("shows candidate relationships through a switch", async () => {
+    const calls = vi.mocked(fetch);
+    render(explorer);
+    const toggle = screen.getByRole("switch", { name: "Show candidate relationships" });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(toggle).toBeChecked();
+    await waitFor(() => expect(String(calls.mock.calls.at(-1)?.[0])).toContain("include_candidates=true"));
+    expect(screen.queryByRole("button", { name: /Candidates: o/ })).not.toBeInTheDocument();
+  });
+
+  it("explains candidates and links to their review", async () => {
+    render(explorer);
+    expect(screen.getByRole("link", { name: "Candidates tab" })).toHaveAttribute("href", "/graph?tab=candidates");
+  });
+});
+
 describe("GraphExplorer community view props", () => {
   it("shows a Back control that calls onCommunityChange(null) in community view", async () => {
     const onCommunityChange = vi.fn();

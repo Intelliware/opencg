@@ -15,7 +15,13 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("./GraphActions", () => ({ VocabCreateForm: () => null }));
-vi.mock("./GraphExplorer", () => ({ GraphExplorer: () => <div>map</div> }));
+vi.mock("./GraphExplorer", () => ({
+  GraphExplorer: ({ initialFocus, initialCandidates }: { initialFocus: string | null; initialCandidates: boolean }) => (
+    <div data-testid="explorer" data-focus={initialFocus ?? ""} data-candidates={String(initialCandidates)}>
+      map
+    </div>
+  ),
+}));
 vi.mock("./GraphConceptPanel", () => ({ GraphConceptPanel: () => null }));
 vi.mock("@/lib/auth/config", () => ({ authMode: () => "none" }));
 vi.mock("@/lib/auth/request", () => ({ currentSession: async () => null }));
@@ -95,6 +101,62 @@ describe("graph page", () => {
     expect(api.listGraphConcepts).toHaveBeenCalledWith({ state: "confirmed,candidate", search: "led", limit: 50, offset: 50 });
     expect(screen.getByText("Showing 51–51")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Previous" })).toHaveAttribute("href", "/graph?tab=concepts&search=led");
+  });
+
+  describe("the map's starting concept", () => {
+    const edge = (from: string, to: string) => ({ edge_id: `${from}-${to}`, from_concept_id: from, to_concept_id: to });
+
+    it("focuses the busiest concept among confirmed relationships", async () => {
+      api.listGraphEdges.mockImplementation(async ({ state }: { state: string }) => ({
+        items: state === "confirmed" ? [edge("a", "b"), edge("c", "b")] : [],
+        total: 2,
+      }));
+
+      await renderPage({});
+
+      expect(api.listGraphEdges).toHaveBeenCalledWith({ state: "confirmed", limit: 50 });
+      expect(screen.getByTestId("explorer")).toHaveAttribute("data-focus", "b");
+      expect(screen.getByTestId("explorer")).toHaveAttribute("data-candidates", "false");
+      expect(screen.queryByText(/shows candidates/)).not.toBeInTheDocument();
+    });
+
+    it("falls back to candidates, turned on, with a note", async () => {
+      api.listGraphEdges.mockImplementation(async ({ state }: { state: string }) => ({
+        items: state === "candidate" ? [edge("a", "b")] : [],
+        total: 1,
+      }));
+
+      await renderPage({ tab: "map" });
+
+      expect(screen.getByTestId("explorer")).toHaveAttribute("data-focus", "a");
+      expect(screen.getByTestId("explorer")).toHaveAttribute("data-candidates", "true");
+      expect(screen.getByText("No confirmed relationships yet, so the map shows candidates.")).toBeInTheDocument();
+    });
+
+    it("lists concepts to start from when there are no relationships", async () => {
+      api.listGraphConcepts.mockResolvedValue({ items: [ledger], total: 1 });
+
+      await renderPage({ tab: "map" });
+
+      expect(screen.getByRole("heading", { name: "No relationships yet" })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Ledger" })).toHaveAttribute("href", "/graph?tab=map&focus=c1");
+      expect(screen.getByRole("link", { name: "Concepts tab" })).toHaveAttribute("href", "/graph?tab=concepts");
+      expect(screen.queryByTestId("explorer")).not.toBeInTheDocument();
+    });
+
+    it("keeps the empty map with no concepts at all", async () => {
+      await renderPage({ tab: "map" });
+
+      expect(screen.getByTestId("explorer")).toHaveAttribute("data-focus", "");
+      expect(screen.queryByText("No relationships yet")).not.toBeInTheDocument();
+    });
+
+    it("reads nothing to seed a map whose URL names a focus", async () => {
+      await renderPage({ tab: "map", focus: "c9" });
+
+      expect(api.listGraphEdges).not.toHaveBeenCalled();
+      expect(screen.getByTestId("explorer")).toHaveAttribute("data-focus", "c9");
+    });
   });
 
   it("says a page past the end has no more results", async () => {

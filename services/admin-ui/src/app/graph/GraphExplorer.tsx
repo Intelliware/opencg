@@ -5,8 +5,11 @@ import type { ConceptCommunityResponse } from "@opencg/shared";
 import type { ForceGraphMethods, NodeObject, LinkObject } from "react-force-graph-2d";
 import { CommunityLegend } from "@/components/CommunityLegend";
 import { ConceptSearch } from "@/components/ConceptSearch";
+import { MapConceptList } from "@/components/MapConceptList";
+import { MapLegend } from "@/components/MapLegend";
 import { PolicyUnavailable } from "@/components/PolicyUnavailable";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import {
   COMMUNITY_COLOURS,
   buildGraphModel,
@@ -78,6 +81,8 @@ async function fetchCommunity(conceptId: string): Promise<ConceptCommunityRespon
   if (!res.ok) throw new Error(`community failed (${res.status})`);
   return (await res.json()) as ConceptCommunityResponse;
 }
+
+const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 function syncUrl(focus: string, depth: number, includeCandidates: boolean, community: string | null) {
   const qs = new URLSearchParams(window.location.search);
@@ -284,26 +289,37 @@ export function GraphExplorer({
     [],
   );
 
-  // A node click or search pick re-seeds the traversal around the concept and
-  // opens its panel; focus returns to the map when the panel closes.
+  // A node click, list row or search pick re-seeds the traversal around the
+  // concept and opens its panel; focus returns to the trigger (the map for a
+  // node or a search pick) when the panel closes.
   const { open: openPanel } = panel;
   const focusConcept = useCallback(
-    (conceptId: string) => {
+    (conceptId: string, opener?: HTMLElement) => {
       setFocus(conceptId);
       onCommunityChange(null);
       // The map's focus replaces the current entry first, so Back from the
       // panel's entry lands on the map as it is now.
       syncUrl(conceptId, depth, includeCandidates, null);
-      openPanel(conceptId, containerRef.current);
+      openPanel(conceptId, opener ?? containerRef.current);
     },
     [openPanel, depth, includeCandidates, onCommunityChange],
   );
 
   // In a community view a click opens the panel only, so the view stays on the community.
-  const onNodeClick = useCallback(
-    (node: FgNode) => (communityOf ? openPanel(node.id, containerRef.current) : focusConcept(node.id)),
+  const selectConcept = useCallback(
+    (conceptId: string, opener?: HTMLElement) =>
+      communityOf ? openPanel(conceptId, opener ?? containerRef.current) : focusConcept(conceptId, opener),
     [communityOf, focusConcept, openPanel],
   );
+  const onNodeClick = useCallback((node: FgNode) => selectConcept(node.id), [selectConcept]);
+
+  const listed = useMemo(
+    () => model.nodes.map((n) => ({ id: n.id, name: n.name, state: n.state, connections: n.degree })),
+    [model],
+  );
+  const focusName = model.nodes.find((n) => n.isFocus)?.name;
+  const mapLabel = `Map of ${plural(model.nodes.length, "concept")} and ${plural(model.links.length, "relationship")}${focusName ? ` around ${focusName}` : ""}`;
+  const drawn = Boolean(FG) && !error && !policyUnavailable;
 
   const onEngineStop = useCallback(() => {
     // The simulation itself settles the layout and is not decoration, so it
@@ -335,13 +351,10 @@ export function GraphExplorer({
               {d}
             </Button>
           ))}
-          <Button
-            size="sm"
-            variant={includeCandidates ? "default" : "outline"}
-            onClick={() => setIncludeCandidates((v) => !v)}
-          >
-            {includeCandidates ? "Candidates: on" : "Candidates: off"}
-          </Button>
+          <label className="inline-flex items-center gap-2 text-sm">
+            <Switch checked={includeCandidates} onChange={(event) => setIncludeCandidates(event.target.checked)} />
+            Show candidate relationships
+          </label>
           {communityOf ? (
             <Button size="sm" variant="outline" onClick={() => onCommunityChange(null)}>
               Back to neighbourhood
@@ -350,54 +363,60 @@ export function GraphExplorer({
           {loading ? <span className="text-xs text-muted-foreground">Loading…</span> : null}
           {error ? <span className="text-xs text-danger-fg">{error}</span> : null}
           <div className="ml-auto">
-            <ConceptSearch onSelect={focusConcept} />
+            <ConceptSearch onSelect={(conceptId) => focusConcept(conceptId)} />
           </div>
         </div>
+        <MapLegend />
         <CommunityLegend
           communities={data.communities ?? []}
           activeId={highlightId}
           onSelect={setHighlightId}
         />
-        <div
-          ref={containerRef}
-          // Focus returns here when the concept panel closes.
-          tabIndex={-1}
-          className="h-[560px] w-full overflow-hidden rounded-lg border bg-muted/20 focus:outline-none"
-        >
-          {policyUnavailable ? (
-            <div className="flex h-full items-center justify-center p-6">
-              <PolicyUnavailable />
-            </div>
-          ) : FG && !error ? (
-            <FG
-              ref={fgRef as unknown as React.Ref<unknown>}
-              graphData={graphData}
-              width={size.width}
-              height={size.height}
-              nodeId="id"
-              nodeRelSize={4}
-              nodeCanvasObject={drawNode}
-              nodePointerAreaPaint={(node: FgNode, color: string, ctx: CanvasRenderingContext2D) => {
-                ctx.fillStyle = color;
-                ctx.beginPath();
-                ctx.arc(node.x ?? 0, node.y ?? 0, 8, 0, 2 * Math.PI);
-                ctx.fill();
-              }}
-              linkColor={linkColor}
-              linkLineDash={linkDash}
-              linkWidth={1}
-              linkDirectionalArrowLength={3}
-              linkDirectionalArrowRelPos={1}
-              onNodeClick={onNodeClick}
-              onNodeHover={(node: FgNode | null) => setHoverId(node ? node.id : null)}
-              onEngineStop={onEngineStop}
-              cooldownTicks={120}
-            />
-          ) : (
-            <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-              {error ? "Could not load the graph." : "Preparing graph…"}
-            </div>
-          )}
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_18rem]">
+          <div
+            ref={containerRef}
+            // Focus returns here when the concept panel closes.
+            tabIndex={-1}
+            role={drawn ? "img" : undefined}
+            aria-label={drawn ? mapLabel : undefined}
+            className="h-[560px] w-full overflow-hidden rounded-lg border bg-muted/20 focus:outline-none"
+          >
+            {policyUnavailable ? (
+              <div className="flex h-full items-center justify-center p-6">
+                <PolicyUnavailable />
+              </div>
+            ) : FG && !error ? (
+              <FG
+                ref={fgRef as unknown as React.Ref<unknown>}
+                graphData={graphData}
+                width={size.width}
+                height={size.height}
+                nodeId="id"
+                nodeRelSize={4}
+                nodeCanvasObject={drawNode}
+                nodePointerAreaPaint={(node: FgNode, color: string, ctx: CanvasRenderingContext2D) => {
+                  ctx.fillStyle = color;
+                  ctx.beginPath();
+                  ctx.arc(node.x ?? 0, node.y ?? 0, 8, 0, 2 * Math.PI);
+                  ctx.fill();
+                }}
+                linkColor={linkColor}
+                linkLineDash={linkDash}
+                linkWidth={1}
+                linkDirectionalArrowLength={3}
+                linkDirectionalArrowRelPos={1}
+                onNodeClick={onNodeClick}
+                onNodeHover={(node: FgNode | null) => setHoverId(node ? node.id : null)}
+                onEngineStop={onEngineStop}
+                cooldownTicks={120}
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+                {error ? "Could not load the graph." : "Preparing graph…"}
+              </div>
+            )}
+          </div>
+          <MapConceptList concepts={listed} currentId={focus} onSelect={selectConcept} className="max-h-80 lg:max-h-none lg:h-[560px]" />
         </div>
       </div>
     </div>

@@ -1,19 +1,29 @@
 "use client";
 
-import type { RelationshipEdge } from "@opencg/shared";
+import type { RelationshipEdge, RelationshipType } from "@opencg/shared";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { adminWrite } from "@/lib/admin-write";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { EditTypeDialog } from "./EditTypeDialog";
 import { RelationshipTypeBadge } from "./RelationshipTypeBadge";
 
 const JSON_HEADERS = { "content-type": "application/json" };
 
-export function CandidateEdgeRow({ edge, evidenceEntityIds = [] }: { edge: RelationshipEdge; evidenceEntityIds?: string[] }) {
+export function CandidateEdgeRow({
+  edge,
+  evidenceEntityIds = [],
+  vocabulary = [],
+}: {
+  edge: RelationshipEdge;
+  evidenceEntityIds?: string[];
+  vocabulary?: readonly RelationshipType[];
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [editing, setEditing] = useState(false);
   async function write(url: string, init: RequestInit, action: string, success: string): Promise<boolean> {
     setBusy(true);
     try {
@@ -41,16 +51,6 @@ export function CandidateEdgeRow({ edge, evidenceEntityIds = [] }: { edge: Relat
     );
     setConfirming(false);
   }
-  async function edit() {
-    const type = window.prompt("Relationship type", edge.type);
-    if (!type || type === edge.type) return;
-    await write(
-      `/api/proxy/graph/edges/${edge.edge_id}`,
-      { method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify({ type, reason: "admin edit" }) },
-      "edit this relationship",
-      "Relationship type changed",
-    );
-  }
   return (
     <div className="grid grid-cols-[130px_1fr_80px_auto] items-center gap-3 border-b px-2 py-2.5 text-sm">
       <RelationshipTypeBadge type={edge.type} />
@@ -67,9 +67,19 @@ export function CandidateEdgeRow({ edge, evidenceEntityIds = [] }: { edge: Relat
       <span className="flex gap-1.5">
         <Button size="sm" disabled={busy} onClick={() => transition("promote")}>Promote</Button>
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => transition("demote")}>Demote</Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={edit}>Edit</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditing(true)}>Edit</Button>
         <Button size="sm" variant="destructive" disabled={busy} onClick={() => setConfirming(true)}>Delete</Button>
       </span>
+      <EditTypeDialog
+        open={editing}
+        onOpenChange={setEditing}
+        edgeId={edge.edge_id}
+        currentType={edge.type}
+        fromName={edge.from_concept_id}
+        toName={edge.to_concept_id}
+        vocabulary={vocabulary}
+        onSaved={() => router.refresh()}
+      />
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}

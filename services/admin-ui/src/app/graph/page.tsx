@@ -1,7 +1,11 @@
+import type { ConceptListItem } from "@opencg/shared";
+import { Waypoints } from "lucide-react";
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { CandidateEdgeRow } from "@/components/CandidateEdgeRow";
 import { ConceptRow } from "@/components/ConceptRow";
+import { EmptyState } from "@/components/EmptyState";
 import { GraphTabs, graphTabOf, type GraphTab } from "@/components/GraphTabs";
 import { ListPager } from "@/components/ListPager";
 import { PolicyUnavailable } from "@/components/PolicyUnavailable";
@@ -11,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { VocabCreateForm } from "./GraphActions";
 import { GraphWorkspace } from "./GraphWorkspace";
+import { CANDIDATE_SEED_NOTE, pickMapSeed } from "./map-seed";
 import { listGraphConcepts, listGraphEdges, listGraphVocabulary } from "@/lib/api";
 import { authMode } from "@/lib/auth/config";
 import { currentSession } from "@/lib/auth/request";
@@ -41,15 +46,46 @@ async function readView(tab: GraphTab, params: GraphParams, page: number) {
   switch (tab) {
     case "concepts":
       return { tab, concepts: await listGraphConcepts({ state: "confirmed,candidate", search: params.search, limit: PAGE_SIZE, offset }) } as const;
-    case "candidates":
-      return { tab, candidates: await listGraphEdges({ state: "candidate", limit: PAGE_SIZE, offset }) } as const;
+    case "candidates": {
+      const [candidates, vocabulary] = await Promise.all([
+        listGraphEdges({ state: "candidate", limit: PAGE_SIZE, offset }),
+        listGraphVocabulary(),
+      ]);
+      return { tab, candidates, vocabulary } as const;
+    }
     case "vocabulary":
       return { tab, vocabulary: await listGraphVocabulary() } as const;
-    case "map": {
-      const concepts = params.focus || params.community ? null : await listGraphConcepts({ state: "confirmed,candidate", limit: PAGE_SIZE });
-      return { tab, concepts } as const;
-    }
+    case "map":
+      return { tab, seed: params.focus || params.community ? null : await pickMapSeed() } as const;
   }
+}
+
+function NoRelationships({ concepts }: { concepts: readonly ConceptListItem[] }) {
+  return (
+    <EmptyState
+      icon={Waypoints}
+      title="No relationships yet"
+      description={
+        <>
+          Start the map from one of these concepts, or browse them all on the{" "}
+          <Link href="/graph?tab=concepts" className="underline underline-offset-2">
+            Concepts tab
+          </Link>
+          .
+        </>
+      }
+    >
+      <ul aria-label="Concepts to start from" className="flex flex-wrap justify-center gap-2">
+        {concepts.map((concept) => (
+          <li key={concept.concept_id}>
+            <Button asChild variant="outline" size="sm">
+              <Link href={`/graph?tab=map&focus=${encodeURIComponent(concept.concept_id)}`}>{concept.name}</Link>
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </EmptyState>
+  );
 }
 
 export default async function GraphPage({ searchParams }: { searchParams: Promise<GraphParams> }) {
@@ -78,7 +114,8 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
       </>
     );
   }
-  const seed = view.tab === "map" ? view.concepts?.items.find((c) => c.state === "confirmed") ?? view.concepts?.items[0] : undefined;
+  const seed = view.tab === "map" ? view.seed : null;
+  const seedFocus = seed?.kind === "focus" ? seed : null;
   return (
     <ConceptPanelProvider>
       <PageHeader {...PAGES.graph} />
@@ -87,10 +124,12 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
         canWrite={canWrite}
         initialCommunity={params.community || null}
         explorer={{
-          initialFocus: params.focus || params.community || seed?.concept_id || null,
+          initialFocus: params.focus || params.community || seedFocus?.conceptId || null,
           initialDepth: depth,
-          initialCandidates: includeCandidates,
+          initialCandidates: includeCandidates || (seedFocus?.candidates ?? false),
         }}
+        mapNote={seedFocus?.candidates ? CANDIDATE_SEED_NOTE : null}
+        mapStart={seed?.kind === "no-relationships" ? <NoRelationships concepts={seed.concepts} /> : null}
       >
         {view.tab === "candidates" ? (
           <div className="space-y-3">
@@ -98,7 +137,7 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
             {view.candidates.items.length ? (
               <div className="overflow-x-auto">
                 <div className="min-w-[40rem]">
-                  {view.candidates.items.map((edge) => <CandidateEdgeRow key={edge.edge_id} edge={edge} evidenceEntityIds={[...edge.evidence_entity_ids]} />)}
+                  {view.candidates.items.map((edge) => <CandidateEdgeRow key={edge.edge_id} edge={edge} evidenceEntityIds={[...edge.evidence_entity_ids]} vocabulary={view.vocabulary} />)}
                 </div>
               </div>
             ) : page === 1 ? <p className="text-sm text-muted-foreground">No candidate edges.</p> : null}
