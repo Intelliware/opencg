@@ -477,6 +477,52 @@ export interface EvidenceRef extends ConceptSourceRef {
   span?: string | null;
 }
 
+/** An edge as `GET /graph/edges` lists it: both ends named, with entitled evidence. */
+export interface EdgeListItem extends RelationshipEdge {
+  evidence_entity_ids: readonly string[];
+  from_concept_name: string;
+  from_concept_description?: string | null;
+  to_concept_name: string;
+  to_concept_description?: string | null;
+  /** Same entities as `evidence_entity_ids`, in the same order. */
+  evidence: readonly EvidenceRef[];
+}
+
+export interface EdgeFacetCount {
+  value: string;
+  count: number;
+}
+
+export interface EdgeDocumentFacet extends EdgeFacetCount {
+  title?: string | null;
+  /** Edges listed under this document by `sort=document` with every filter applied. */
+  grouped: number;
+}
+
+/**
+ * Counts over the visible scan window (`include=facets`). Each list applies
+ * the other filters but not its own; `grouped` and the confidence range apply
+ * all of them. `documents` is in `sort=document` group order.
+ */
+export interface EdgeFacets {
+  types: readonly EdgeFacetCount[];
+  documents: readonly EdgeDocumentFacet[];
+  extractors: readonly EdgeFacetCount[];
+  confidence_min: number | null;
+  confidence_max: number | null;
+}
+
+export type EdgeSort = "document" | "confidence" | "newest" | "type";
+
+export interface EdgeListResponse {
+  items: readonly EdgeListItem[];
+  total: number;
+  has_more: boolean;
+  limit: number;
+  offset: number;
+  facets?: EdgeFacets;
+}
+
 export interface Neighbour {
   edge: RelationshipEdge;
   peer: ConceptListItem;

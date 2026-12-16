@@ -98,7 +98,7 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
             {view.candidates.items.length ? (
               <div className="overflow-x-auto">
                 <div className="min-w-[40rem]">
-                  {view.candidates.items.map((edge) => <CandidateEdgeRow key={edge.edge_id} edge={edge} evidenceEntityIds={edge.evidence_entity_ids} />)}
+                  {view.candidates.items.map((edge) => <CandidateEdgeRow key={edge.edge_id} edge={edge} evidenceEntityIds={[...edge.evidence_entity_ids]} />)}
                 </div>
               </div>
             ) : page === 1 ? <p className="text-sm text-muted-foreground">No candidate edges.</p> : null}

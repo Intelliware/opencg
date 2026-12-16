@@ -558,6 +558,46 @@ class EvidenceRef(ConceptSourceRef):
     span: str | None = None
 
 
+class EdgeListItem(RelationshipEdge):
+    """An edge as `GET /graph/edges` lists it: both ends named, with entitled evidence."""
+
+    evidence_entity_ids: list[str] = Field(default_factory=list)
+    from_concept_name: str
+    from_concept_description: str | None = None
+    to_concept_name: str
+    to_concept_description: str | None = None
+    evidence: list[EvidenceRef] = Field(default_factory=list)
+
+
+class EdgeFacetCount(BaseModel):
+    value: str
+    count: int
+
+
+class EdgeDocumentFacet(EdgeFacetCount):
+    title: str | None = None
+    grouped: int
+
+
+class EdgeFacets(BaseModel):
+    """Counts over the visible scan window: each list applies the other filters, not its own."""
+
+    types: list[EdgeFacetCount] = Field(default_factory=list)
+    documents: list[EdgeDocumentFacet] = Field(default_factory=list)
+    extractors: list[EdgeFacetCount] = Field(default_factory=list)
+    confidence_min: float | None = None
+    confidence_max: float | None = None
+
+
+class EdgeListResponse(BaseModel):
+    items: list[EdgeListItem] = Field(default_factory=list)
+    total: int
+    has_more: bool
+    limit: int
+    offset: int
+    facets: EdgeFacets | None = None
+
+
 class Neighbour(BaseModel):
     edge: RelationshipEdge
     peer: ConceptListItem
