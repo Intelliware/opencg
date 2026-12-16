@@ -167,12 +167,19 @@ Press `?` anywhere outside a text field to see this list in the admin UI.
 | `[` | Collapse or expand the sidebar |
 | `?` | Show keyboard shortcuts |
 | `Esc` | Close the open dialog, palette or drawer |
+| `J` | Next candidate |
+| `K` | Previous candidate |
+| `P` | Promote the current candidate |
+| `R` | Reject the current candidate |
+| `X` | Select or clear the current candidate |
+| `Shift+X` | Select from the last selected candidate to the current one |
 
 How they behave:
 
 - **Sequences:** for the "Go to" shortcuts, press `G`, let go, then press the second key within one second.
 - **Fields are safe:** single-key shortcuts never fire while you're typing in a field, so typing "ge" in a search box stays text. `⌘K`, `Ctrl+K` and `Esc` work everywhere.
 - **The page search:** `/` works on pages with a search field: Vectors, the graph's map and its Concepts tab. Elsewhere the key does what your browser normally does with it.
+- **Candidate review:** `J`, `K`, `P`, `R` and `X` work only on the graph's Candidates tab. `R` asks you to confirm before it rejects.
 - **Turning them off:** if you use speech input or your screen reader's own single-key commands, switch off "Single-key shortcuts" in the shortcuts dialog. This browser remembers the setting, and `⌘K`, `Ctrl+K` and `Esc` keep working.
 
 ## Themes

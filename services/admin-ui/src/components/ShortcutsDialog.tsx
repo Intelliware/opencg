@@ -48,7 +48,7 @@ export function ShortcutsDialog({ open, onOpenChange }: ShortcutsDialogProps) {
   );
 }
 
-const GROUPS: Shortcut["group"][] = ["Navigation", "General"];
+const GROUPS: Shortcut["group"][] = ["Navigation", "General", "Candidate review"];
 
 /** The shortcut map as a list, grouped. The help page shows the same list. */
 export function ShortcutList({ className }: { className?: string }) {

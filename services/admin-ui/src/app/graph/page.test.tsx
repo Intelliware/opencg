@@ -103,6 +103,29 @@ describe("graph page", () => {
     expect(screen.getByRole("link", { name: "Previous" })).toHaveAttribute("href", "/graph?tab=concepts&search=led");
   });
 
+  it("reads the candidate queue as the URL filters it, with counts", async () => {
+    await renderPage({ tab: "candidates", type: "depends_on", document: "d1", extractor: "x/v1", sort: "newest", page: "2" });
+
+    expect(api.listGraphEdges).toHaveBeenCalledWith({
+      state: "candidate",
+      type: "depends_on",
+      document_id: "d1",
+      extractor_version: "x/v1",
+      sort: "newest",
+      include: "facets",
+      limit: 50,
+      offset: 50,
+    });
+    expect(api.listGraphVocabulary).toHaveBeenCalledOnce();
+  });
+
+  it("groups candidates by document unless the URL picks another sort", async () => {
+    await renderPage({ tab: "candidates", sort: "bogus" });
+
+    expect(api.listGraphEdges).toHaveBeenCalledWith(expect.objectContaining({ sort: "document", offset: 0 }));
+    expect(screen.getByRole("heading", { name: "Nothing to review" })).toBeInTheDocument();
+  });
+
   describe("the map's starting concept", () => {
     const edge = (from: string, to: string) => ({ edge_id: `${from}-${to}`, from_concept_id: from, to_concept_id: to });
 

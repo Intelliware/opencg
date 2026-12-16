@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GO_TARGETS } from "./nav";
 import {
+  CANDIDATE_REVIEW_EVENT,
   type KeyInput,
   SEQUENCE_WINDOW_MS,
   SHORTCUTS,
@@ -11,6 +12,7 @@ import {
   type ShortcutAction,
   createShortcutReader,
   readSingleKeysOn,
+  sendCandidateCommand,
   useShortcuts,
   writeSingleKeysOn,
 } from "./shortcuts";
@@ -123,6 +125,49 @@ describe("reading keys", () => {
 
   it("leaves Ctrl+Shift+K to the browser", () => {
     expect(createShortcutReader()(press("K", { ctrlKey: true, shiftKey: true }), 0, true)).toBeNull();
+  });
+});
+
+describe("candidate review keys", () => {
+  it.each([
+    ["j", "next"],
+    ["k", "previous"],
+    ["p", "promote"],
+    ["r", "reject"],
+    ["x", "select"],
+  ])("%s reads as the %s command", (key, command) => {
+    expect(createShortcutReader()(press(key), 0, true)).toEqual({ kind: "candidate", command });
+  });
+
+  it("reads Shift+X as a range and ignores Shift with the others", () => {
+    const read = createShortcutReader();
+    expect(read(press("X", { shiftKey: true }), 0, true)).toEqual({ kind: "candidate", command: "select-range" });
+    expect(read(press("J", { shiftKey: true }), 10, true)).toBeNull();
+  });
+
+  it("are off with the other single-key shortcuts", () => {
+    expect(createShortcutReader()(press("j"), 0, false)).toBeNull();
+  });
+
+  it.each([
+    ["a field", "<input data-focus />"],
+    ["a confirmation", '<div role="alertdialog"><button data-focus>Reject</button></div>'],
+    ["a menu", '<div role="menu"><div role="menuitem" data-focus>Edit type</div></div>'],
+  ])("never fire in %s", (_, html) => {
+    document.body.innerHTML = html;
+    const target = document.body.querySelector("[data-focus]");
+    const read = createShortcutReader();
+    for (const key of ["j", "k", "p", "r", "x"]) expect(read(press(key, { target }), 0, true)).toBeNull();
+  });
+
+  it("reach only a page with a candidate review", () => {
+    expect(sendCandidateCommand("next")).toBe(false);
+    document.body.innerHTML = "<div data-candidate-review></div>";
+    const review = document.body.firstElementChild as HTMLElement;
+    const heard: string[] = [];
+    review.addEventListener(CANDIDATE_REVIEW_EVENT, (event) => heard.push((event as CustomEvent).detail));
+    expect(sendCandidateCommand("promote")).toBe(true);
+    expect(heard).toEqual(["promote"]);
   });
 });
 

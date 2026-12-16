@@ -24,6 +24,22 @@ describe("ShortcutsDialog", () => {
     expect(listed).toHaveLength(SHORTCUTS.length);
   });
 
+  it("lists the candidate review keys under their own heading", () => {
+    render(<ShortcutsDialog open onOpenChange={() => {}} />);
+    const section = screen.getByRole("heading", { name: "Candidate review" }).closest("section") as HTMLElement;
+    const listed = within(section)
+      .getAllByRole("term")
+      .map((term) => term.textContent);
+    expect(listed).toEqual([
+      "Next candidate",
+      "Previous candidate",
+      "Promote the current candidate",
+      "Reject the current candidate",
+      "Select or clear the current candidate",
+      "Select from the last selected candidate to the current one",
+    ]);
+  });
+
   it("opens with focus on the dialog, so a stray Space cannot flip the switch", async () => {
     render(<ShortcutsDialog open onOpenChange={() => {}} />);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("dialog")));

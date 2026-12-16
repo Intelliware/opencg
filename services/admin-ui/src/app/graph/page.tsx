@@ -1,9 +1,8 @@
-import type { ConceptListItem } from "@opencg/shared";
+import type { ConceptListItem, EdgeSort } from "@opencg/shared";
 import { Waypoints } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { CandidateEdgeRow } from "@/components/CandidateEdgeRow";
 import { ConceptRow } from "@/components/ConceptRow";
 import { EmptyState } from "@/components/EmptyState";
 import { GraphTabs, graphTabOf, type GraphTab } from "@/components/GraphTabs";
@@ -14,6 +13,8 @@ import { VocabRow } from "@/components/VocabRow";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { VocabCreateForm } from "./GraphActions";
+import type { CandidateFilterValues } from "@/components/CandidateFilters";
+import { CandidateReview } from "./CandidateReview";
 import { GraphWorkspace } from "./GraphWorkspace";
 import { CANDIDATE_SEED_NOTE, pickMapSeed } from "./map-seed";
 import { listGraphConcepts, listGraphEdges, listGraphVocabulary } from "@/lib/api";
@@ -38,7 +39,22 @@ type GraphParams = {
   depth?: string;
   candidates?: string;
   page?: string;
+  type?: string;
+  document?: string;
+  extractor?: string;
+  sort?: string;
 };
+
+const EDGE_SORTS: readonly EdgeSort[] = ["document", "confidence", "newest", "type"];
+
+function candidateFilters(params: GraphParams): CandidateFilterValues {
+  return {
+    type: params.type || undefined,
+    document: params.document || undefined,
+    extractor: params.extractor || undefined,
+    sort: EDGE_SORTS.find((sort) => sort === params.sort) ?? "document",
+  };
+}
 
 /** The active view's content; only its data is read. */
 async function readView(tab: GraphTab, params: GraphParams, page: number) {
@@ -47,8 +63,18 @@ async function readView(tab: GraphTab, params: GraphParams, page: number) {
     case "concepts":
       return { tab, concepts: await listGraphConcepts({ state: "confirmed,candidate", search: params.search, limit: PAGE_SIZE, offset }) } as const;
     case "candidates": {
+      const filters = candidateFilters(params);
       const [candidates, vocabulary] = await Promise.all([
-        listGraphEdges({ state: "candidate", limit: PAGE_SIZE, offset }),
+        listGraphEdges({
+          state: "candidate",
+          type: filters.type,
+          document_id: filters.document,
+          extractor_version: filters.extractor,
+          sort: filters.sort,
+          include: "facets",
+          limit: PAGE_SIZE,
+          offset,
+        }),
         listGraphVocabulary(),
       ]);
       return { tab, candidates, vocabulary } as const;
@@ -134,20 +160,15 @@ export default async function GraphPage({ searchParams }: { searchParams: Promis
         {view.tab === "candidates" ? (
           <div className="space-y-3">
             <h2 className="text-lg font-semibold">Candidate relationships</h2>
-            {view.candidates.items.length ? (
-              <div className="overflow-x-auto">
-                <div className="min-w-[40rem]">
-                  {view.candidates.items.map((edge) => <CandidateEdgeRow key={edge.edge_id} edge={edge} evidenceEntityIds={[...edge.evidence_entity_ids]} vocabulary={view.vocabulary} />)}
-                </div>
-              </div>
-            ) : page === 1 ? <p className="text-sm text-muted-foreground">No candidate edges.</p> : null}
-            <ListPager
-              path="/graph"
-              params={{ tab: "candidates" }}
+            <CandidateReview
+              key={JSON.stringify([params.type, params.document, params.extractor, params.sort, page])}
+              items={view.candidates.items}
+              facets={view.candidates.facets}
               page={page}
-              count={view.candidates.items.length}
               hasMore={view.candidates.has_more ?? false}
-              noun="candidate relationships"
+              filters={candidateFilters(params)}
+              vocabulary={view.vocabulary}
+              canWrite={canWrite}
             />
           </div>
         ) : view.tab === "vocabulary" ? (
