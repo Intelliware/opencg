@@ -232,8 +232,8 @@ test.describe("keyboard shortcuts", () => {
     await page.keyboard.press("?");
     const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await expect(dialog).toBeVisible();
-    // Grouped as the dialog shows them: Navigation first, then General.
-    const listed = ["Navigation", "General"].flatMap((group) =>
+    // Grouped as the dialog shows them: Navigation, General, then Candidate review.
+    const listed = ["Navigation", "General", "Candidate review"].flatMap((group) =>
       SHORTCUTS.filter((s) => s.group === group).map((s) => s.description),
     );
     await expect(dialog.getByRole("term")).toHaveText(listed);

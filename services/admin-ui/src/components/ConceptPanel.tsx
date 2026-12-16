@@ -478,6 +478,7 @@ export function ConceptPanelView({
               <>
                 <SheetTitle className="sr-only">Loading concept</SheetTitle>
                 <Skeleton className="h-6 w-3/4" />
+                <Skeleton className="mt-1 h-5 w-24" />
               </>
             ) : concept ? (
               <>

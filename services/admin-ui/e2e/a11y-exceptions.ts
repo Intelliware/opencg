@@ -17,10 +17,7 @@
 export const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] as const;
 
 /** The follow-up items that redesign the page bodies this change leaves alone. */
-export type RedesignItem =
-  | "redesign-admin-overview"
-  | "redesign-admin-data-pages"
-  | "redesign-admin-graph-and-vectors";
+export type RedesignItem = "redesign-admin-overview" | "redesign-admin-data-pages";
 
 export interface RouteException {
   /** A route key from `e2e/routes.ts`, such as `/graph?tab=concepts` or `/entities/[id]`. */

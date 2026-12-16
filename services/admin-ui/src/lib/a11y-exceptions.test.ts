@@ -40,7 +40,6 @@ const NEVER_LISTED_COMPONENTS = new Set([
 
 function ownerOf(route: string): RedesignItem | null {
   if (route === "/") return "redesign-admin-overview";
-  if (route.startsWith("/graph") || route === "/vectors") return "redesign-admin-graph-and-vectors";
   if (["/entities", "/queries", "/ingestion"].some((page) => route.startsWith(page))) {
     return "redesign-admin-data-pages";
   }
@@ -144,6 +143,9 @@ describe("the route exceptions", () => {
     expect(routeProblems(route({}))).toEqual([]);
     expect(routeProblems(route({ target: "main section header button" }))).toEqual([]);
     expect(routeProblems(route({ route: "/help", target: "main pre" }))).toContain("no follow-up redesigns this route");
+    expect(routeProblems(route({ route: "/graph?tab=candidates", target: "main ul" }))).toContain(
+      "no follow-up redesigns this route",
+    );
     expect(routeProblems(route({ target: "aside nav a" }))).toContain("target outside main");
     const SHELL_HIT = "target can match the shell, banner or page header";
     // Broad selectors that start with "main " but reach the header or banner.

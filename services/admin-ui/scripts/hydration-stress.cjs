@@ -101,6 +101,7 @@ async function main() {
   const seedPage = await seedBrowser.newPage({ storageState: STORAGE_STATE });
   const queryHref = await firstDetailHref(seedPage, "/queries", "/queries/");
   const entityHref = await firstDetailHref(seedPage, "/entities", "/entities/");
+  const conceptHref = await firstDetailHref(seedPage, "/graph?tab=concepts", "/graph?tab=concepts&concept=");
   const landedOn = seedPage.url();
   await seedBrowser.close();
   if (!landedOn.startsWith(BASE_URL)) {
@@ -110,15 +111,16 @@ async function main() {
     );
     process.exit(2);
   }
-  if (!queryHref || !entityHref) {
+  if (!queryHref || !entityHref || !conceptHref) {
     console.error(
-      `hydration-stress: no seed data (queries=${queryHref}, entities=${entityHref}). ` +
+      `hydration-stress: no seed data (queries=${queryHref}, entities=${entityHref}, concepts=${conceptHref}). ` +
         "Run `make smoke` or `make e2e` first.",
     );
     process.exit(2);
   }
   const routes = ["/", "/queries", queryHref, "/vectors", "/entities", entityHref, "/ingestion", "/graph", "/chat", "/agent", "/connect", "/help"];
 
+  routes.splice(routes.indexOf("/graph") + 1, 0, conceptHref, "/graph?tab=candidates&page=2");
   const started = Date.now();
   await Promise.all(
     Array.from({ length: BROWSERS }, async (_, worker) => {
@@ -165,6 +167,11 @@ async function main() {
             if (!hydrated) {
               counts.unhydrated_pages++;
               note("unhydrated", r, "main heading has no React fiber");
+            }
+            // The concept panel is modal: close it before reaching for the sidebar.
+            if (r === conceptHref) {
+              await page.keyboard.press("Escape");
+              await page.getByRole("dialog").waitFor({ state: "detached" });
             }
             const current = new URL(page.url()).pathname;
             const target = SIDEBAR[(SIDEBAR.indexOf(current) + 1 + worker) % SIDEBAR.length];
