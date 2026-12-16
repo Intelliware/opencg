@@ -103,6 +103,37 @@ def test_smoke_chat_stub_scripts_the_agent_run():
     assert module.agent_message({"messages": goal}) is None
 
 
+def test_smoke_chat_stub_answers_relationship_inference_with_a_new_cross_chunk_edge():
+    from opencg_pipeline.graph.extract import build_prompt as build_extraction_prompt
+    from opencg_pipeline.graph.extract import parse_response
+    from opencg_pipeline.graph.infer import DocConcept, build_prompt, filter_relations
+
+    module = _load_stub_module()
+    vocabulary = ["depends_on", "derived_from", "related_to"]
+    concepts = [
+        DocConcept("c1", "Context windows run-123-enrich", None, ("ch1", "ch2"), "Smoke run"),
+        DocConcept("c2", "Smoke catalogue run-123-enrich", "Private knowledge.", ("ch1", "ch2")),
+    ]
+    system, user = build_prompt("Smoke enrichment", concepts, vocabulary)
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    assert module.is_inference_request(messages)
+    assert not module.is_understanding_request(messages)
+
+    parsed = parse_response(module.build_inference(user))
+    assert parsed is not None
+    kept = filter_relations(parsed.relations, concepts, vocabulary=vocabulary, min_confidence=0.6)
+    assert [(r.from_concept_id, r.relation, r.to_concept_id) for r in kept] == [
+        ("c2", "depends_on", "c1")
+    ]
+    assert len(set(kept[0].chunk_ids)) == 2
+    # Not a relation the extraction reply already wrote for the same pair.
+    extracted = {r["relation"] for r in json.loads(module.build_content(user))["relations"]}
+    assert "depends_on" not in extracted
+    # The extractor's own prompt is not mistaken for an inference request.
+    extraction_system = build_extraction_prompt("Smoke run: run-123", vocabulary)[0]
+    assert not module.is_inference_request([{"role": "system", "content": extraction_system}])
+
+
 def test_smoke_chat_stub_keeps_the_confidential_copy_in_its_own_kind():
     module = _load_stub_module()
 

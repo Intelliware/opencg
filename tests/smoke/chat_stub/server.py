@@ -182,10 +182,38 @@ def build_understanding(user_text: str) -> str:
     )
 
 
+def build_inference(user_text: str) -> str:
+    """One cross-chunk relation for the relationship-inference prompt (add-background-enrichment).
+
+    Both ends are copied from the prompt's concept list, and the relation is one
+    the extraction reply never makes, so the edge is new and the job's own.
+    """
+    catalogue = re.search(r"^- (Smoke catalogue [A-Za-z0-9_-]+)", user_text, re.M)
+    context = re.search(r"^- (Context windows [A-Za-z0-9_-]+)", user_text, re.M)
+    relations = []
+    if catalogue and context:
+        relations.append(
+            {
+                "from": catalogue.group(1),
+                "relation": "depends_on",
+                "to": context.group(1),
+                "evidence_span": "The openCG catalogue keeps context windows small.",
+                "confidence": 0.95,
+            }
+        )
+    return json.dumps({"relations": relations})
+
+
 def is_understanding_request(messages: list[dict]) -> bool:
     return any(
         m.get("role") == "system" and '{"understanding"' in (m.get("content") or "")
         for m in messages
+    )
+
+
+def is_inference_request(messages: list[dict]) -> bool:
+    return any(
+        m.get("role") == "system" and '{"relations"' in (m.get("content") or "") for m in messages
     )
 
 
@@ -229,15 +257,16 @@ class Handler(BaseHTTPRequestHandler):
         )
         with _lock:
             _stats["requests"] += 1
+        if is_understanding_request(messages):
+            content = build_understanding(user_text)
+        elif is_inference_request(messages):
+            content = build_inference(user_text)
+        else:
+            content = build_content(user_text)
         message = (
             agent_message(request)
             or sandbox_message(request)
-            or {
-                "role": "assistant",
-                "content": build_understanding(user_text)
-                if is_understanding_request(messages)
-                else build_content(user_text),
-            }
+            or {"role": "assistant", "content": content}
         )
         self._json(
             200,
