@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type ComponentProps, type ReactNode } from "react";
+import { GraphTabs, type GraphTab } from "@/components/GraphTabs";
 import { GraphConceptPanel } from "./GraphConceptPanel";
 import { GraphExplorer } from "./GraphExplorer";
 
@@ -14,15 +15,13 @@ export function GraphWorkspace({
   tab,
   canWrite,
   initialCommunity,
-  tabs,
   explorer,
   children,
 }: {
-  tab: string;
+  tab: GraphTab;
   canWrite: boolean;
   /** A concept id whose whole community the Map opens on (the shared link). */
   initialCommunity: string | null;
-  tabs: ReactNode;
   explorer: ExplorerProps;
   /** The content of every tab except the Map. */
   children: ReactNode;
@@ -31,8 +30,7 @@ export function GraphWorkspace({
   return (
     <>
       <GraphConceptPanel tab={tab} canWrite={canWrite} onShowCommunity={setCommunityOf} />
-      <div className="space-y-4">
-        {tabs}
+      <GraphTabs tab={tab}>
         {tab === "map" ? (
           <div>
             <h2 className="mb-2 text-lg font-semibold">Map</h2>
@@ -41,7 +39,7 @@ export function GraphWorkspace({
         ) : (
           children
         )}
-      </div>
+      </GraphTabs>
     </>
   );
 }
