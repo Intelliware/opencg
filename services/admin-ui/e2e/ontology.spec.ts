@@ -15,7 +15,7 @@ import { expect, test } from "./fixtures";
 const named = (name: string) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`);
 
 /** A kind's link or option: its name, then the badge or marker text beside it ("Candidate", "Current", "Chosen"). */
-const kindLabel = (name: string) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:Candidate|Current|Chosen)*$`);
+const kindLabel = (name: string) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s*(?:Candidate|Current|Chosen))*$`);
 
 test("a concept name opens the shared panel over the list, and Esc returns focus to it", async ({ page, pipeline, run }) => {
   const { catalogue } = await pipeline.runConcepts(run.id);
@@ -263,6 +263,10 @@ test.describe("entitlement", () => {
   /** What a page shows, for comparing a hidden item with a random ID: the title and the main content. */
   async function frame(page: Page, path: string): Promise<{ status: number | undefined; title: string; main: string }> {
     const response = await page.goto(path);
+    // goto resolves once the loading.tsx shell has streamed; read only after the page itself
+    // replaces it, or the comparison sees "Loading…". A hidden item that rendered anything but
+    // the not-found state would time out here, so the check stays as strict as before.
+    await expect(page.getByRole("heading", { level: 1, name: "We couldn't find that page" }), path).toBeVisible();
     return { status: response?.status(), title: await page.title(), main: await page.locator("main").innerText() };
   }
 
@@ -288,7 +292,8 @@ test.describe("entitlement", () => {
       ]) {
         const hidden = await frame(page, legalPath);
         const missing = await frame(page, randomPath);
-        // Not the status: loading.tsx streams a 200 first. The not-found state is the page itself.
+        // Not the status: loading.tsx streams a 200 first. The not-found state is the page itself
+        // (frame() waits for it).
         expect(hidden.main, legalPath).toContain("We couldn't find that page");
         expect(hidden, legalPath).toEqual(missing);
         expect(hidden.main).not.toContain(copy.kindName);

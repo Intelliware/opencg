@@ -272,7 +272,8 @@ test.describe("keyboard shortcuts", () => {
 test.describe("single-key safety", () => {
   test("typing ge into the entity source filter does not navigate", async ({ page }) => {
     await page.goto("/entities");
-    const field = page.getByPlaceholder("source (e.g. git)");
+    // The loading state renders a disabled copy of the form until the list streams in.
+    const field = page.getByPlaceholder("source (e.g. git)").and(page.locator(":enabled"));
     await field.click();
     await page.keyboard.type("ge");
     await expect(field).toHaveValue("ge");
