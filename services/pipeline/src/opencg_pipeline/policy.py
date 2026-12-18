@@ -66,7 +66,10 @@ async def entitle_entities(
     correlation_id: str | None = None,
     always: bool = False,
 ) -> Entitlement:
-    """One OPA call over `candidates` (`entity_id`, `classification`, `source`, `source_uri`).
+    """One OPA call over `candidates` (`entity_id`, `classification`, `source`, `source_uri`, `tenant`).
+
+    `tenant` is the database row's tenant, never the caller's: the policy
+    denies any candidate whose tenant is missing or not the principal's.
 
     With no candidates OPA is not called, unless `always` is set (a caller that
     needs the policy revision for an audit row).
@@ -77,6 +80,7 @@ async def entitle_entities(
             "classification": str(c.get("classification") or "internal"),
             "source": str(c.get("source") or ""),
             "source_uri": str(c.get("source_uri") or ""),
+            "tenant": str(c.get("tenant") or ""),
         }
         for c in candidates
     ]

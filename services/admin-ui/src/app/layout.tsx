@@ -37,7 +37,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const open = authMode() === "none";
   const session = open ? null : await currentSession();
   // Only display fields cross to the client; tokens stay on the server.
-  const user = session ? { principal: session.principal, roles: session.roles } : null;
+  const user = session ? { principal: session.principal, roles: session.roles, tenant: session.tenant } : null;
   // Read on the server so the first paint already has the right width: a
   // localStorage read would happen after hydration and mismatch the markup.
   const collapsed = isCollapsedCookie((await cookies()).get(SIDEBAR_COOKIE)?.value);

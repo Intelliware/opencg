@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from fastapi import Request
 
+from opencg_pipeline import security
 from opencg_pipeline.graph.entitlement import entitle_graph
 from opencg_pipeline.sandbox.graph_context import Linked, LinkedConcept, LinkedEdge
 
@@ -22,7 +23,7 @@ async def linked_graph(
     request: Request, entity_ids: list[str], known_concept_ids: list[str]
 ) -> Linked:
     concepts, edges = await request.app.state.graph.concepts_by_evidence(
-        tenant=request.app.state.cfg.tenant,
+        tenant=security.tenant_of(request),
         entity_ids=entity_ids,
         known_concept_ids=known_concept_ids,
         concept_limit=SCAN_CONCEPTS,

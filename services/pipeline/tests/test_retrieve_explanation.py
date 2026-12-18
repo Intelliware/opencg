@@ -63,6 +63,12 @@ class _Catalog:
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
         return set(entity_ids)
 
+    async def entity_states(self, *, entity_ids: list[str]):
+        from opencg_pipeline.storage.catalog import EntityState
+
+        live = await self.live_entity_ids(tenant="default", entity_ids=entity_ids)
+        return {e: EntityState("default", None, "internal") for e in live}
+
     async def supersession_links(self, *, tenant: str, entity_ids: list[str]):
         return self.links
 
@@ -145,7 +151,9 @@ async def _retrieve(*, explain: bool, req: RetrievalRequest | None = None):
         identity=IdentityContext(principal="p", roles=["reader"], tenant="default"),
         auth_method="none",
     )
-    request = SimpleNamespace(state=SimpleNamespace(auth=auth), headers={})
+    request = SimpleNamespace(
+        state=SimpleNamespace(auth=auth), headers={}, app=SimpleNamespace(state=SimpleNamespace())
+    )
     return await app_module.retrieve_audited(req or _req(), request, {}, explain=explain)  # type: ignore[arg-type]
 
 

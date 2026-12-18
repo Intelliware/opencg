@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -176,23 +176,40 @@ async def test_count_entities_by_source_groups_visible_rows():
 
 
 @pytest.mark.asyncio
-async def test_live_entity_classifications_returns_catalogue_classification():
-    conn = _Conn(fetch_rows=[[{"entity_id": "a", "classification": "confidential:legal"}]])
-    live = await _store_with(conn).live_entity_classifications(
-        tenant="default", entity_ids=["a", "b"]
+async def test_entity_states_reads_tenant_and_tombstone_by_id_alone():
+    when = datetime(2026, 1, 1, tzinfo=UTC)
+    conn = _Conn(
+        fetch_rows=[
+            [
+                {
+                    "entity_id": "a",
+                    "tenant": "acme",
+                    "tombstoned_at": None,
+                    "classification": "public",
+                },
+                {
+                    "entity_id": "b",
+                    "tenant": "default",
+                    "tombstoned_at": when,
+                    "classification": "internal",
+                },
+            ]
+        ]
     )
+    states = await _store_with(conn).entity_states(entity_ids=["a", "b"])
 
-    assert live == {"a": "confidential:legal"}
+    assert states == {"a": ("acme", None, "public"), "b": ("default", when, "internal")}
     _, sql, args = conn.calls[0]
-    assert "tombstoned_at IS NULL" in sql
-    assert "entity_id = ANY($2::uuid[])" in sql
-    assert args == ("default", ["a", "b"])
+    # Not tenant-filtered, by design: the caller compares each row's tenant.
+    assert "tenant = $" not in sql and "tombstoned_at IS NULL" not in sql
+    assert "entity_id = ANY($1::uuid[])" in sql
+    assert args == (["a", "b"],)
 
 
 @pytest.mark.asyncio
-async def test_live_entity_classifications_empty_input_skips_the_database():
+async def test_entity_states_empty_input_skips_the_database():
     store = CatalogStore("postgresql://unused")
-    assert await store.live_entity_classifications(tenant="default", entity_ids=[]) == {}
+    assert await store.entity_states(entity_ids=[]) == {}
 
 
 @pytest.mark.asyncio
@@ -874,7 +891,7 @@ async def test_edit_description_missing_row_returns_none():
 
 # --- understandings and ratings (add-document-understanding, design D7) -------
 
-from datetime import UTC, timedelta  # noqa: E402
+from datetime import timedelta  # noqa: E402
 from decimal import ROUND_HALF_UP, Decimal  # noqa: E402
 
 from opencg_pipeline.storage.catalog import (  # noqa: E402

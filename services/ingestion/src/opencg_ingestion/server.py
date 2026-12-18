@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from opencg_pipeline.providers import model_unavailable_warning
 from opencg_pipeline.registry import build_embeddings
-from opencg_pipeline.security import auth_of, make_guard, principal_of
+from opencg_pipeline.security import auth_of, make_guard, principal_of, tenant_of
 from opencg_pipeline.storage import schema
 from opencg_pipeline.storage.catalog import CatalogStore
 from opencg_shared import (
@@ -94,7 +94,7 @@ async def lifespan(app: FastAPI):
     app.state.audit_pool = catalog._require_pool()
     app.state.scheduler = None
     scheduler_task = None
-    await recover_run_history(runs)
+    await recover_run_history(runs, cfg.tenancy.tenants)
     if cfg.ingestion.scheduler.enabled and any(r.source.schedule for r in sources.values()):
         scheduler = Scheduler(
             [r.source for r in sources.values()],
@@ -133,13 +133,15 @@ class RunRecordUnavailable(RuntimeError):
     """The run record could not be created, so the run was not started."""
 
 
-async def recover_run_history(runs: RunStore) -> None:
+async def recover_run_history(runs: RunStore, tenants: list[str] | None = None) -> None:
     """Startup: mark runs a restart cut short `interrupted`, then prune old history.
 
     Failures are logged and counted and never stop startup (design D4, D5).
     """
     try:
-        interrupted = await runs.recover_interrupted()
+        interrupted = []
+        for tenant in tenants or [None]:
+            interrupted += await runs.recover_interrupted(tenant)
     except Exception as exc:
         record_run_record_error("recover")
         log.warning("could not mark interrupted runs: %s", type(exc).__name__)
@@ -148,12 +150,13 @@ async def recover_run_history(runs: RunStore) -> None:
             record_ingestion_run(connector=connector, status="interrupted")
         if interrupted:
             log.warning("marked %d run(s) interrupted by a restart", len(interrupted))
-    await prune_run_history(runs)
+    await prune_run_history(runs, tenants)
 
 
-async def prune_run_history(runs: RunStore) -> None:
+async def prune_run_history(runs: RunStore, tenants: list[str] | None = None) -> None:
     try:
-        await runs.prune()
+        for tenant in tenants or [None]:
+            await runs.prune(tenant)
     except Exception as exc:
         record_run_record_error("prune")
         log.warning("could not prune run history: %s", type(exc).__name__)
@@ -168,7 +171,8 @@ async def record_update(runs: RunStore, run_id: str, **fields) -> None:
         log.warning("could not update run %s: %s", run_id, type(exc).__name__)
     else:
         if fields.get("finished"):
-            await prune_run_history(runs)
+            t = fields.get("tenant")
+            await prune_run_history(runs, [t] if t else None)
 
 
 # Every route except health and metrics is authenticated and authorized (design D9):
@@ -242,15 +246,15 @@ async def readyz() -> dict:
 
 
 @app.get("/connectors", response_model=list[ConnectorStatus])
-async def connectors() -> list[ConnectorStatus]:
-    cfg: openCGConfig = app.state.cfg
+async def connectors(request: Request) -> list[ConnectorStatus]:
+    tenant = tenant_of(request)
     sources: dict[str, ResolvedSource] = getattr(app.state, "sources", {})
     scheduler: Scheduler | None = getattr(app.state, "scheduler", None)
     running = scheduler.running if scheduler else set()
     states: dict | None = {}
     if sources:
         try:
-            states = await app.state.state_store.load_all(cfg.tenant)
+            states = await app.state.state_store.load_all(tenant)
         except Exception as exc:
             log.warning("could not read connector_state for /connectors: %s", exc)
             states = None
@@ -262,7 +266,7 @@ async def connectors() -> list[ConnectorStatus]:
             status_of(
                 r.source,
                 (states or {}).get(name),
-                tenant=cfg.tenant,
+                tenant=tenant,
                 running=name in running,
                 enabled=enabled,
                 state_known=states is not None,
@@ -305,7 +309,9 @@ async def run_configured(source, trigger: str) -> None:
         raise RunRecordUnavailable(f"run history is unavailable: {type(exc).__name__}") from exc
     await record_update(runs, run.run_id, status="running")
     try:
-        summary = await run_source(source, cfg, run_id=run.run_id, actor=SCHEDULER_ACTOR)
+        summary = await run_source(
+            source, cfg, cfg.tenant, run_id=run.run_id, actor=SCHEDULER_ACTOR
+        )
     except Exception as exc:
         await record_update(runs, run.run_id, status="failed", error=str(exc), finished=True)
         raise
@@ -349,8 +355,10 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
         raise HTTPException(
             status_code=422, detail={"code": "repo_url_rejected", "message": str(exc)}
         ) from exc
+    tenant = tenant_of(request)
     try:
         run = await runs.add(
+            tenant=tenant,
             connector="git",
             repo=req.repo_url,
             classification=req.classification,
@@ -373,10 +381,11 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
     async def task() -> None:
         with correlation_scope(run.run_id):
             try:
-                await record_update(runs, run.run_id, status="running")
+                await record_update(runs, run.run_id, status="running", tenant=tenant)
                 summary = await ingest_run(
                     req.repo_url,
                     cfg,
+                    tenant,
                     run_id=run.run_id,
                     classification=req.classification,
                     actor=actor,
@@ -393,6 +402,7 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
                     kinds_reused=summary.kinds_reused,
                     concepts_kinded=summary.concepts_kinded,
                     finished=True,
+                    tenant=tenant,
                 )
             except Exception as exc:
                 # The type and the repository, not the message or traceback: a
@@ -405,6 +415,7 @@ async def run_git(req: GitRunRequest, bg: BackgroundTasks, request: Request) -> 
                     status="failed",
                     error=str(exc),
                     finished=True,
+                    tenant=tenant,
                 )
 
     bg.add_task(task)
@@ -416,9 +427,13 @@ class KindInduceRequest(BaseModel):
 
 
 @app.post("/ontology/induce", status_code=202)
-async def induce_kinds(req: KindInduceRequest, bg: BackgroundTasks) -> dict:
-    """Kind induction for one source, in the background (add-domain-ontology, I16)."""
-    cfg = app.state.cfg
+async def induce_kinds(req: KindInduceRequest, request: Request, bg: BackgroundTasks) -> dict:
+    """Kind induction for one source, in the background (add-domain-ontology, I16).
+
+    Runs for the caller's tenant: the chunks read and the kinds, labels and
+    assignments written are that tenant's (add-multi-tenancy-foundations, D1).
+    """
+    cfg = app.state.cfg.for_tenant(tenant_of(request))
     if not cfg.providers.extraction.enabled or cfg.endpoint_for("chat") is None:
         raise HTTPException(
             status_code=409,
@@ -445,6 +460,7 @@ def _bad_query(code: str, message: str) -> HTTPException:
 
 @app.get("/runs", response_model=IngestionRunPage)
 async def runs_page(
+    request: Request,
     limit: str = "50",
     before: str | None = None,
     source: str | None = None,
@@ -461,7 +477,11 @@ async def runs_page(
         raise _bad_query("invalid_status", f"status must be one of: {', '.join(STATUSES)}")
     try:
         runs, next_before = await app.state.runs.list_page(
-            limit=size, before=before, source=source or None, status=status or None
+            limit=size,
+            before=before,
+            source=source or None,
+            status=status or None,
+            tenant=tenant_of(request),
         )
     except InvalidCursor as exc:
         raise _bad_query("invalid_cursor", str(exc)) from exc
@@ -469,5 +489,5 @@ async def runs_page(
 
 
 @app.get("/runs/recent", response_model=list[IngestionRun])
-async def runs_recent() -> list[IngestionRun]:
-    return await app.state.runs.list_recent()
+async def runs_recent(request: Request) -> list[IngestionRun]:
+    return await app.state.runs.list_recent(tenant_of(request))

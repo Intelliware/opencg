@@ -241,11 +241,18 @@ async def test_load_entitlement_inputs_uses_two_queries():
     concept_sql, concept_args = conn.calls[0]
     assert "LEFT JOIN opencg.concept_source" in concept_sql
     assert "JOIN opencg.entity" in concept_sql
+    assert "p.entity_id = e.parent_entity_id" in concept_sql
+    assert "p.classification AS parent_classification" in concept_sql
     assert concept_args == ("default", [C1, C2])
     evidence_sql, evidence_args = conn.calls[1]
     assert "FROM opencg.relationship_evidence" in evidence_sql
     assert "ev.entity_content_hash" in evidence_sql
-    assert evidence_args == ([E1],)
+    assert evidence_args == ("default", [E1])
+    assert "ed.tenant = $1" in evidence_sql and "e.tenant = $1" in evidence_sql
+    assert "cs.tenant = c.tenant" in concept_sql and "e.tenant = c.tenant" in concept_sql
+    assert "ev.span" in evidence_sql and "heading_path" in evidence_sql
+    assert "p.classification AS parent_classification" in evidence_sql
+    assert "p.tenant = c.tenant" in concept_sql and "p.tenant = $1" in evidence_sql
     # A concept with no sources still has a head (it exists, and is hidden).
     assert set(heads) == {C1, C2}
     assert heads[C1]["dedupe_key"] == "payments api"
@@ -412,7 +419,8 @@ async def test_merge_moves_and_combines_sources():
     )
     inserts = [args for sql, args in conn.calls if "INSERT INTO opencg.concept_source" in sql]
     assert select < delete
-    assert conn.calls[delete][1] == ([C1, C2],)
+    assert conn.calls[delete][1] == ("default", [C1, C2])
+    assert "cs.tenant = $1" in statements[select]
     assert len(inserts) == 1  # one row per entity on the target
     row = inserts[0]
     assert row[1] == C1 and row[2] == "pub"

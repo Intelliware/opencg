@@ -30,6 +30,19 @@ On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow ra
 
 Help and status isn't in the sidebar. Reach it from the user menu, the palette, the `G` then `H` shortcut, or the "Check service status" link on an error page.
 
+## The concept panel
+
+A concept is a term the knowledge graph extracted from your documents, such as a product, a team or a policy. Clicking a concept on the Graph page opens its details in a panel on the right, over the page you were on, so you keep your place in the list or map. Concepts open the panel from a node on the map, the map's search, and a row on the Concepts tab.
+
+The panel shows, for the concept:
+
+1. Its description, aliases, how many relationships point in and out, the extractor that found it, and when it was added.
+2. Its source documents, linked to their entity pages, each with its description and quality score. The first one also shows its understanding, which you can rate, and admins can edit its description there.
+3. Its relationships, confirmed and candidate, each read as a sentence such as "Ledger uses General ledger", with the passage that supports it and links to the documents it came from.
+
+Click a concept's name inside a relationship to show that concept in the panel; on the map, the map moves to it as well. The arrow at the top left goes back, up to ten concepts. Admins get Promote, Demote, Edit and Tombstone at the bottom of the panel, and "Merge into…" in its menu, which merges concepts you pick by name into this one. From the Concepts tab, "Open in map" shows the concept on the map.
+
+The panel is part of the page's address, as `concept=<id>`, so you can share a link that opens it. Press Esc, the close button or your browser's Back button to close it; focus returns to what you clicked. A concept you can't see, because it doesn't exist or its documents are hidden from you, shows "Concept not available" and nothing else.
 ## Asking a question in Chat
 
 The Chat page shows how openCG builds an answer, so you can check where it came from. It is the first page in the Test group of the sidebar, before [Agent](#running-an-agent). Open it at `/chat`, with `G` then `T`, or with "Ask a question" in the palette; the old address `/sandbox` redirects here. Type a question and press **Ask** (or `Ctrl+Enter`). A chat model reads your question, calls the same retrieval tools an AI tool can call, and answers with citations such as `F1`. It sees only what your account may read.

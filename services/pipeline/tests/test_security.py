@@ -15,7 +15,7 @@ from opencg_pipeline import app as app_module
 from opencg_pipeline import security
 from opencg_pipeline.graph import routes as graph_routes
 from opencg_pipeline.providers import EmbeddingResult
-from opencg_pipeline.storage.catalog import CatalogHit
+from opencg_pipeline.storage.catalog import CatalogHit, EntityState
 from opencg_shared import openCGConfig
 from opencg_shared.auth import hash_api_key
 from opentelemetry.sdk.trace import TracerProvider
@@ -80,14 +80,9 @@ class _Catalog:
     async def lexical_search(self, *, tenant: str, query: str, limit: int, **_kwargs):
         return self.hits
 
-    async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
-        return set(entity_ids)
-
-    async def live_entity_classifications(
-        self, *, tenant: str, entity_ids: list[str]
-    ) -> dict[str, str]:
-        known = {h.entity_id: h.classification for h in self.hits}
-        return {eid: known[eid] for eid in entity_ids if eid in known}
+    async def entity_states(self, *, entity_ids: list[str]) -> dict[str, EntityState]:
+        by_id = {h.entity_id: h.classification for h in self.hits}
+        return {eid: EntityState("default", None, by_id.get(eid, "internal")) for eid in entity_ids}
 
     async def supersession_links(self, *, tenant: str, entity_ids: list[str]):
         return {}, {}
@@ -404,7 +399,7 @@ def test_vector_search_drops_unentitled_hits():
     seen: dict = {}
 
     class Vector:
-        async def search_all(self, *, vector, limit, filters=None, classifications=None):
+        async def search_all(self, *, vector, limit, tenant, filters=None, classifications=None):
             seen["classifications"] = classifications
             points = [
                 VectorHit(
@@ -523,7 +518,9 @@ class _AuditReads:
 
 def test_audit_routes_are_scoped_to_the_callers_tenant():
     app = app_module.app
-    app.state.cfg = openCGConfig()  # configured tenant: "default"
+    app.state.cfg = openCGConfig(
+        tenancy={"tenants": ["default", "acme"]}
+    )  # deployment tenant: default
     reads = _AuditReads()
     app.state.audit = reads
     install(app, auth=_TenantAuth())
@@ -592,6 +589,119 @@ async def test_entitle_skips_opa_when_there_are_no_candidates():
     )
     assert out.allowed == [] and out.denied == []
     assert opa.entitle_calls == []
+
+
+# --- tenant list (add-multi-tenancy-foundations, design D2 and D5) ----------------------------------
+
+
+def _tenant_app(*, deployment: str, tenants: list[str]):
+    """The guard on two routes; the `none`-mode caller's tenant is always `default`."""
+    from fastapi import Depends, FastAPI
+
+    actions = {("GET", "/read"): "graph.read", ("POST", "/vocab"): "vocab.write"}
+    app = FastAPI(
+        dependencies=[Depends(security.make_guard("pipeline", actions), scope="function")]
+    )
+    install(app)
+    app.state.cfg = openCGConfig.model_validate(
+        {"tenant": deployment, "tenancy": {"tenants": tenants}}
+    )
+
+    @app.get("/read")
+    async def _read():
+        return {"ok": True}
+
+    @app.post("/vocab")
+    async def _vocab():
+        return {"ok": True}
+
+    return app
+
+
+def test_unlisted_identity_tenant_is_refused_before_opa_with_a_deny_row():
+    app = _tenant_app(deployment="acme", tenants=["acme"])
+    resp = TestClient(app).get("/read")
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == {"code": "tenant_unknown"}
+    assert app.state.opa.decide_calls == []
+    assert app.state.audit_pool.actions() == [("local-dev", "authenticate", "deny")]
+
+
+def test_listed_identity_tenant_passes():
+    app = _tenant_app(deployment="default", tenants=["default", "acme"])
+    assert TestClient(app).get("/read").status_code == 200
+    assert app.state.audit_pool.rows == []
+
+
+def _retrieve_unlisted(tenant: str):
+    client, audit = _retrieval_client(hits=[_hit("e1", "internal")], opa=FakeOpa())
+    app = client.app
+    app.state.cfg = openCGConfig.model_validate(
+        {"tenant": "default", "tenancy": {"tenants": ["default"]}}
+    )
+    calls: list[str] = []
+
+    async def _spy(*_a, **_k):
+        calls.append("store")
+        return []
+
+    app.state.catalog.lexical_search = _spy
+    app.state.vector.search = _spy
+    body = _body()
+    body["identity"]["tenant"] = tenant
+    return client, audit, calls, client.post("/retrieve", json=body)
+
+
+def test_retrieve_in_none_mode_refuses_an_unlisted_body_tenant():
+    client, audit, calls, resp = _retrieve_unlisted("globex")
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == {"code": "tenant_unknown"}
+    assert calls == [] and audit.rows == []
+    pool = client.app.state.audit_pool
+    assert pool.actions() == [("alice", "authenticate", "deny")]
+
+
+def test_unlisted_tenant_is_truncated_to_64_chars_in_the_deny_row():
+    client, _audit, calls, resp = _retrieve_unlisted("t" * 200)
+    assert resp.status_code == 403 and calls == []
+    row = client.app.state.audit_pool.rows[0]
+    assert "t" * 64 in row
+    assert not any(isinstance(v, str) and "t" * 65 in v for v in row)
+
+
+def test_vocab_write_outside_the_deployment_tenant_is_refused_before_opa():
+    app = _tenant_app(deployment="acme", tenants=["default", "acme"])
+    resp = TestClient(app).post("/vocab")
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == {"code": "vocab_deployment_only"}
+    assert app.state.opa.decide_calls == []
+    assert app.state.audit_pool.actions() == [("local-dev", "vocab.write", "deny")]
+    # Reads of the shared vocabulary stay open to every listed tenant.
+    assert TestClient(app).get("/read").status_code == 200
+
+
+def test_vocab_write_in_the_deployment_tenant_reaches_opa():
+    app = _tenant_app(deployment="default", tenants=["default", "acme"])
+    assert TestClient(app).post("/vocab").status_code == 200
+    assert [c["action"] for c in app.state.opa.decide_calls] == ["vocab.write"]
+
+
+def test_tenant_of_prefers_the_token_and_takes_the_body_only_in_none_mode():
+    from types import SimpleNamespace
+
+    from opencg_shared import IdentityContext
+    from opencg_shared.auth import AuthenticatedIdentity
+
+    body = IdentityContext(principal="p", roles=("reader",), tenant="acme")
+    token = IdentityContext(principal="t", roles=("reader",), tenant="default")
+
+    def req(method: str):
+        auth = AuthenticatedIdentity(identity=token, auth_method=method, bearer=None)
+        return SimpleNamespace(state=SimpleNamespace(auth=auth))
+
+    assert security.tenant_of(req("oidc"), body) == "default"
+    assert security.tenant_of(req("none"), body) == "acme"
+    assert security.tenant_of(req("none")) == "default"
 
 
 # --- policy_unavailable counter -----------------------------------------------------------

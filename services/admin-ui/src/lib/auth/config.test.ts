@@ -32,6 +32,7 @@ describe("oidcSettings", () => {
       audience: "opencg",
       principalClaim: "preferred_username",
       rolesClaim: "roles",
+      tenantClaim: "",
       clientId: "opencg-admin-ui",
     });
   });

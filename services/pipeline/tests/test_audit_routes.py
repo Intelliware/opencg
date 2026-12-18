@@ -65,7 +65,9 @@ class _AcmeAuth:
 def _client(*, rows=None, held: bool | None = False, opa: FakeOpa | None = None, auth=None):
     app = guarded_app(opa=opa or FakeOpa(), auth=auth)
     app.include_router(audit_routes.router)
-    app.state.cfg = openCGConfig()
+    app.state.cfg = openCGConfig(
+        tenancy={"tenants": ["default", "acme"]}
+    )  # deployment tenant: default
     app.state.audit = _Audit(rows, held)
     return TestClient(app, raise_server_exceptions=False), app.state.audit
 
@@ -265,7 +267,9 @@ def test_hold_rejects_ids_outside_bigserial(audit_id):
 
 def test_search_is_not_captured_by_the_audit_id_route():
     app = app_module.app
-    app.state.cfg = openCGConfig()
+    app.state.cfg = openCGConfig(
+        tenancy={"tenants": ["default", "acme"]}
+    )  # deployment tenant: default
     app.state.audit = _Audit([])
     install(app, opa=FakeOpa())
     resp = TestClient(app, raise_server_exceptions=False).get("/audit/search")
@@ -406,6 +410,12 @@ def _replay_client(
 
         async def live_entity_classifications(self, *, tenant: str, entity_ids: list[str]):
             return {ENTITY: classification} if ENTITY in entity_ids else {}
+
+        async def entity_states(self, *, entity_ids: list[str]):
+            from opencg_pipeline.storage.catalog import EntityState
+
+            live = await self.live_entity_ids(tenant="default", entity_ids=entity_ids)
+            return {e: EntityState("default", None, classification) for e in live}
 
         async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
             return {ENTITY} & set(entity_ids)
@@ -612,6 +622,7 @@ def test_replay_rerun_refuses_cross_tenant_and_audits_deny():
         texts=texts,
         auth=_RoleAuth("alice", ("admin", "reader"), tenant="acme"),
     )
+    client.app.state.cfg = openCGConfig(tenancy={"tenants": ["default", "acme"]})
     resp = client.post("/audit/42/replay", json={"mode": "rerun"})
     assert resp.status_code == 403
     assert resp.json()["detail"] == {"code": "forbidden", "reason": "cross_tenant"}

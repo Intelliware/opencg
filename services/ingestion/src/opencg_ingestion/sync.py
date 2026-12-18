@@ -240,6 +240,7 @@ async def _tombstone_uris(
 async def run_source(
     source: IngestionSourceCfg,
     cfg: openCGConfig,
+    tenant: str,
     *,
     transient: bool = False,
     run_id: str | None = None,
@@ -249,6 +250,7 @@ async def run_source(
     max_chunks: int | None = None,
 ) -> IngestionSummary:
     """Run one source once. Raises on failure (redacted as `SourceRunError` when needed)."""
+    cfg = cfg.for_tenant(tenant)
     run_id = run_id or f"ingest-{uuid.uuid4()}"
     with correlation_scope(run_id):
         return await _run_source(
@@ -357,6 +359,7 @@ async def _run_source(
                 summary = await ingest_documents(
                     collected.documents,
                     cfg=cfg,
+                    tenant=cfg.tenant,
                     max_documents=max_documents,
                     max_chunks=max_chunks,
                     run_id=run_id,
