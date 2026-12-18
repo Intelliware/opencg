@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, MoreHorizontal, X } from "lucide-react";
-import type { ConceptCommunityResponse, ConceptDetail, Entity, UnderstandingRatingResponse } from "@opencg/shared";
+import type { ConceptCommunityResponse, ConceptDetail, ConceptKind, Entity, UnderstandingRatingResponse } from "@opencg/shared";
 import { CommunitySection } from "@/components/CommunitySection";
 import { ConceptPicker } from "@/components/ConceptPicker";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -29,6 +29,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { adminWrite } from "@/lib/admin-write";
 import { useConceptPanel } from "@/lib/concept-panel";
 import { CONCEPT_PAGE } from "@/lib/nav";
+import { kindTrail } from "@/lib/ontology";
 import { isPolicyUnavailable } from "@/lib/policy";
 import { checkProxyAuth } from "@/lib/proxy-client";
 import { cn } from "@/lib/utils";
@@ -183,6 +184,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       <div className="mt-2">{children}</div>
     </section>
   );
+}
+
+function kindLabel(trail: readonly ConceptKind[]): string {
+  return trail.length ? trail.map((k) => k.name).join(" › ") : "No kind";
 }
 
 function Facts({ rows }: { rows: Array<[string, React.ReactNode]> }) {
@@ -401,6 +406,11 @@ export interface ConceptPanelViewProps {
   onShowCommunity?: (conceptId: string) => void;
   /** Start in the editing state (stories). */
   initialEditing?: boolean;
+  /**
+   * The visible kinds, on the ontology screens: the panel then shows the
+   * concept's kind and its trail ("No kind" when unkinded or the kind is hidden).
+   */
+  kinds?: readonly ConceptKind[];
 }
 
 /** The concept panel's markup for a given load state; ConceptPanel feeds it. */
@@ -421,6 +431,7 @@ export function ConceptPanelView({
   communitySummary,
   onShowCommunity,
   initialEditing = false,
+  kinds,
 }: ConceptPanelViewProps) {
   const [editing, setEditing] = useState(initialEditing);
   const [busy, setBusy] = useState(false);
@@ -580,6 +591,7 @@ export function ConceptPanelView({
                 <Facts
                   rows={[
                     ["Aliases", concept.aliases.length ? concept.aliases.join(", ") : "None"],
+                    ...(kinds ? [["Kind", kindLabel(kindTrail(kinds, concept.kind_id))] as [string, string]] : []),
                     ["Relationships", `${all.length - outgoing} in · ${outgoing} out`],
                     ...(concept.extractor_version ? [["Extractor", concept.extractor_version] as [string, string]] : []),
                     ["Added", day(concept.created_at)],
@@ -740,10 +752,13 @@ export function ConceptPanel({
   canWrite,
   onOpenInMap,
   onShowCommunity,
+  kinds,
 }: {
   canWrite: boolean;
   onOpenInMap?: (conceptId: string) => void;
   onShowCommunity?: (conceptId: string) => void;
+  /** Ontology screens: show the concept's kind and trail. */
+  kinds?: readonly ConceptKind[];
 }) {
   const panel = useConceptPanel();
   const router = useRouter();
@@ -775,6 +790,7 @@ export function ConceptPanel({
       returnFocus={panel.opener}
       communitySummary={communitySummary}
       onShowCommunity={onShowCommunity}
+      kinds={kinds}
     />
   );
 }

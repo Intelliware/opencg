@@ -3,7 +3,12 @@
 // signed-in user's access token in `oidc` mode (design D5, D11).
 
 import type {
+  ConceptKind,
+  ConceptLink,
   ConnectorStatus,
+  LinkType,
+  LineageResponse,
+  LineageTargetKind,
   ProviderUsage,
   Entity,
   EntityListItem,
@@ -25,7 +30,7 @@ import { PipelineAuthError } from "@/lib/auth/errors";
 import { pageRead } from "@/lib/auth/interrupts";
 import { pipelineAuthHeaders } from "@/lib/auth/request";
 import { log, newTraceContext, traceparent } from "@/lib/log";
-import { throwIfPolicyUnavailable } from "@/lib/policy";
+import { isPolicyUnavailable, throwIfPolicyUnavailable } from "@/lib/policy";
 
 export const PIPELINE_URL =
   process.env.OPENCG__PIPELINE__URL || "http://pipeline:8000";
@@ -431,4 +436,65 @@ export async function listGraphVocabulary(): Promise<RelationshipType[]> {
   if (!res.ok) return [];
   const body = (await res.json()) as { items: RelationshipType[] };
   return body.items;
+}
+
+// --- Ontology ----------------------------------------------------------------
+// Each reader answers ok, missing (404: a hidden item reads the same as a
+// missing one) or policy_unavailable (503). 401 and 403 go to pageRead(); any
+// other failure throws to the error boundary. None returns an empty list on
+// failure.
+
+export type OntologyRead<T> =
+  | { status: "ok"; data: T }
+  | { status: "missing" }
+  | { status: "policy_unavailable" };
+
+async function ontologyRead<T>(path: string, action: string): Promise<OntologyRead<T>> {
+  const res = await readPage(path, action);
+  if (res.status === 404) return { status: "missing" };
+  if (await isPolicyUnavailable(res)) return { status: "policy_unavailable" };
+  if (!res.ok) throw new Error(`The pipeline answered ${res.status} when asked to ${action}.`);
+  return { status: "ok", data: (await res.json()) as T };
+}
+
+/** Visible kinds, read once per request however many components ask. */
+export const listKinds = cache(
+  async (state = "confirmed,candidate"): Promise<OntologyRead<GraphList<ConceptKind>>> =>
+    ontologyRead(`/graph/kinds?${new URLSearchParams({ state, limit: "500" })}`, "view kinds"),
+);
+
+export function getKind(id: string): Promise<OntologyRead<ConceptKind>> {
+  return ontologyRead(`/graph/kinds/${encodeURIComponent(id)}`, "view this kind");
+}
+
+export interface ConceptsByKindParams {
+  kindId?: string;
+  unkinded?: boolean;
+  search?: string;
+  state?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export function listConceptsByKind(params: ConceptsByKindParams = {}): Promise<OntologyRead<GraphList<ConceptListItem>>> {
+  const qs = new URLSearchParams();
+  if (params.kindId) qs.set("kind_id", params.kindId);
+  if (params.unkinded) qs.set("unkinded", "true");
+  if (params.search) qs.set("search", params.search);
+  if (params.state) qs.set("state", params.state);
+  qs.set("limit", String(params.limit ?? 50));
+  qs.set("offset", String(params.offset ?? 0));
+  return ontologyRead(`/graph/concepts?${qs}`, "view concepts");
+}
+
+export function getConceptLinks(conceptId: string): Promise<OntologyRead<{ items: ConceptLink[]; total: number }>> {
+  return ontologyRead(`/graph/concepts/${encodeURIComponent(conceptId)}/links`, "view this concept's links");
+}
+
+export function getLineage(targetKind: LineageTargetKind, targetId: string): Promise<OntologyRead<LineageResponse>> {
+  return ontologyRead(`/graph/lineage/${targetKind}/${encodeURIComponent(targetId)}`, "view lineage");
+}
+
+export function listLinkVocab(): Promise<OntologyRead<{ items: LinkType[] }>> {
+  return ontologyRead("/graph/link-vocab", "view link types");
 }

@@ -12,6 +12,14 @@ export const PAGES = {
     title: "Knowledge graph",
     description: "Concepts and relationships extracted from the catalogue, and candidates waiting for review.",
   },
+  ontology: {
+    title: "Ontology",
+    description: "Browse the domain's vocabulary by kind, review what induction proposed, and trace any concept to its documents.",
+  },
+  kinds: {
+    title: "Kinds",
+    description: "Review the kinds that induction proposed, confirm or reject them, and tidy the ones you keep.",
+  },
   vectors: {
     title: "Vector search",
     description:

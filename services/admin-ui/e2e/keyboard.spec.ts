@@ -173,6 +173,15 @@ test.describe("the command palette", () => {
     await expect(page.getByPlaceholder("Search concepts", { exact: true })).toHaveValue("catalogue");
   });
 
+  test("hands typed text to the ontology's search", async ({ page }) => {
+    await page.goto("/");
+    await openPalette(page);
+    await paletteInput(page).fill("catalogue");
+    await palette(page).getByRole("option", { name: "Find in ontology “catalogue”" }).click();
+    await expect(page).toHaveURL(`${ADMIN_URL}/ontology?q=catalogue`);
+    await expect(page.getByLabel("Find in ontology").filter({ visible: true })).toHaveValue("catalogue");
+  });
+
   test.describe("signing out", () => {
     test.skip(TEST_AUTH_MODE !== "oidc", "OPENCG_TEST_AUTH_MODE=none: there is no one to sign out");
     test.use({ storageState: { cookies: [], origins: [] } });
@@ -263,7 +272,8 @@ test.describe("keyboard shortcuts", () => {
 test.describe("single-key safety", () => {
   test("typing ge into the entity source filter does not navigate", async ({ page }) => {
     await page.goto("/entities");
-    const field = page.getByPlaceholder("source (e.g. git)");
+    // The loading state renders a disabled copy of the form until the list streams in.
+    const field = page.getByPlaceholder("source (e.g. git)").and(page.locator(":enabled"));
     await field.click();
     await page.keyboard.type("ge");
     await expect(field).toHaveValue("ge");

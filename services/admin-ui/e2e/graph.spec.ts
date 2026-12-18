@@ -51,6 +51,17 @@ test("a Concepts row opens the concept panel over the list", async ({ page, pipe
   await expect(page).toHaveURL(new RegExp(`tab=concepts&search=${run.id}$`));
 });
 
+test("the concept panel's Open full page goes to the ontology's concept page", async ({ page, pipeline, run }) => {
+  const { catalogue } = await pipeline.runConcepts(run.id);
+  await page.goto(`/graph?tab=concepts&concept=${catalogue.concept_id}`);
+  const panel = conceptPanel(page, catalogue.name);
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Open full page" }).click();
+  await expect(page).toHaveURL((url) => url.pathname === `/ontology/concepts/${catalogue.concept_id}`);
+  await expect(page.getByRole("heading", { level: 1, name: catalogue.name })).toBeVisible();
+});
+
 test("the concept panel follows map search and walks the graph", async ({ page, pipeline, run }) => {
   const { catalogue, context } = await pipeline.runConcepts(run.id);
   await page.goto(`/graph?tab=map&focus=${catalogue.concept_id}&candidates=1`);
@@ -102,6 +113,10 @@ test("the concept panel shows its source documents and edits the first one's des
     await sources.getByRole("button", { name: "Edit", exact: true }).click();
     await sources.getByRole("textbox").fill(text);
     await sources.getByRole("button", { name: "Save", exact: true }).click();
+    // The editor closes only once the PATCH has resolved. Waiting for the text alone
+    // would match the textarea itself (React mirrors a typed value into its
+    // defaultValue, i.e. its text), and the goto below would race the save.
+    await expect(sources.getByRole("textbox")).toHaveCount(0);
     await expect(sources.getByText(text)).toBeVisible();
 
     await page.goto(href!);

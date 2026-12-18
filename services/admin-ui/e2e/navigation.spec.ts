@@ -5,6 +5,7 @@ import { openUserMenu, userMenuTrigger } from "./shell";
 const SIDEBAR = [
   { name: "Overview", path: "/", heading: "Overview" },
   { name: "Graph", path: "/graph", heading: "Knowledge graph" },
+  { name: "Ontology", path: "/ontology", heading: "Ontology" },
   { name: "Vectors", path: "/vectors", heading: "Vector search" },
   { name: "Entities", path: "/entities", heading: "Entities" },
   { name: "Queries", path: "/queries", heading: "Queries" },
@@ -31,6 +32,8 @@ test.describe("every route renders against live services", () => {
     { path: `/entities/${entityId}`, heading: null },
     { path: "/ingestion", heading: "Ingestion" },
     { path: "/graph", heading: "Knowledge graph" },
+    { path: "/ontology", heading: "Ontology" },
+    { path: "/ontology/kinds", heading: "Kinds" },
     { path: "/help", heading: "Help and status" },
   ];
 

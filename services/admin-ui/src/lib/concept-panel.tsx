@@ -25,6 +25,8 @@ export interface ConceptPanelApi {
   detachHistory: () => void;
   /** The element to return focus to when the panel closes. */
   opener: () => HTMLElement | null;
+  /** True inside a provider: outside one, concept names stay plain links. */
+  available?: boolean;
 }
 
 const noop = () => {};
@@ -124,6 +126,7 @@ export function ConceptPanelProvider({ children }: { children: React.ReactNode }
       close,
       detachHistory,
       opener: () => openerRef.current,
+      available: true,
     }),
     [conceptId, stack.length, open, swap, back, close, detachHistory],
   );

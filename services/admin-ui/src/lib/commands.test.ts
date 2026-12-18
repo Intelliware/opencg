@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const { toast } = vi.hoisted(() => ({ toast: { message: vi.fn() } }));
+vi.mock("sonner", () => ({ toast }));
+
 import { COMMANDS, type CommandContext, commandsFor, handoffCommands } from "./commands";
 import { GO_TARGETS, NAV_ITEMS, RUN_NOW_INPUT_ID } from "./nav";
 import { SHORTCUTS } from "./shortcuts";
@@ -17,10 +20,12 @@ const REQUIRED_ACTIONS: Record<string, string> = {
   "collapse or expand the sidebar": "sidebar",
   "show keyboard shortcuts": "shortcuts",
   "sign out in oidc mode": "sign-out",
+  "review candidate kinds": "review-candidate-kinds",
 };
 const REQUIRED_HANDOFFS: Record<string, string> = {
   "search vectors for the typed text": "search-vectors",
   "find a concept by the typed text": "find-concept",
+  "find in the ontology by the typed text": "find-in-ontology",
 };
 
 function context(overrides: Partial<CommandContext> = {}): CommandContext {
@@ -96,7 +101,70 @@ describe("filtering by auth mode", () => {
   });
 
   it("keeps everything else in both modes", () => {
-    expect(commandsFor(false)).toHaveLength(COMMANDS.length - 1);
+    expect(commandsFor(false)).toHaveLength(COMMANDS.filter((c) => !c.signedInOnly && !c.onPath).length);
+  });
+});
+
+describe("ontology commands", () => {
+  it("goes to Ontology with G K", () => {
+    const go = command("go-k");
+    expect(go.title).toBe("Go to Ontology");
+    expect(go.shortcut).toBe("g k");
+    expect(go.href).toBe("/ontology");
+  });
+
+  it("reviews candidate kinds on the Kinds page's candidate tab", () => {
+    expect(command("review-candidate-kinds").href).toBe("/ontology/kinds?state=candidate");
+  });
+
+  it("carries the typed text to the ontology's search", () => {
+    const find = handoffCommands("e-transfer & co").find((c) => c.id === "find-in-ontology");
+    expect(find?.title).toBe("Find in ontology “e-transfer & co”");
+    expect(find?.href).toBe("/ontology?q=e-transfer%20%26%20co");
+  });
+
+  it("offers Open in map only on a concept page, and goes to that concept on the map", () => {
+    expect(commandsFor(false, "/ontology/concepts/c1").some((c) => c.id === "concept-open-in-map")).toBe(true);
+    for (const path of ["/ontology", "/ontology/kinds/c1", "/graph", undefined]) {
+      expect(commandsFor(false, path).some((c) => c.id === "concept-open-in-map"), String(path)).toBe(false);
+    }
+    const ctx = context({ pathname: "/ontology/concepts/c1" });
+    command("concept-open-in-map").run?.(ctx);
+    expect(ctx.push).toHaveBeenCalledWith("/graph?tab=map&focus=c1");
+  });
+});
+
+describe("ontology page actions", () => {
+  const CONCEPT_ACTIONS = ["concept-assign-kind", "concept-edit-definition", "concept-add-link", "concept-open-in-map"];
+  const KIND_ACTIONS = ["kind-confirm", "kind-rename", "kind-change-parent", "kind-merge"];
+  const ids = (path?: string) => commandsFor(false, path).map((c) => c.id);
+
+  it("offers the concept actions only on a concept page, and the kind actions only on a kind page", () => {
+    expect(ids("/ontology/concepts/c1")).toEqual(expect.arrayContaining(CONCEPT_ACTIONS));
+    expect(ids("/ontology/kinds/k1")).toEqual(expect.arrayContaining(KIND_ACTIONS));
+    for (const id of KIND_ACTIONS) expect(ids("/ontology/concepts/c1")).not.toContain(id);
+    for (const id of CONCEPT_ACTIONS) expect(ids("/ontology/kinds/k1")).not.toContain(id);
+    for (const path of ["/ontology", "/ontology/kinds", "/graph", undefined]) {
+      for (const id of [...CONCEPT_ACTIONS, ...KIND_ACTIONS]) expect(ids(path), `${id} on ${path}`).not.toContain(id);
+    }
+  });
+
+  it("names them as the spec does", () => {
+    const titles = Object.fromEntries([...CONCEPT_ACTIONS, ...KIND_ACTIONS].map((id) => [id, command(id).title]));
+    expect(titles).toMatchObject({
+      "concept-assign-kind": "Assign kind",
+      "concept-edit-definition": "Edit definition",
+      "concept-add-link": "Add link",
+      "kind-confirm": "Confirm kind",
+      "kind-rename": "Rename kind",
+      "kind-change-parent": "Change parent",
+      "kind-merge": "Merge kind into…",
+    });
+  });
+
+  it("says so when the page has nothing registered for the command", () => {
+    command("kind-rename").run?.(context({ pathname: "/ontology/kinds/k1" }));
+    expect(toast.message).toHaveBeenCalledWith("That action isn't available here right now.");
   });
 });
 

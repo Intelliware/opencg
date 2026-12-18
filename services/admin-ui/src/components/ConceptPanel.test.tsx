@@ -86,6 +86,29 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+describe("ConceptPanel kind", () => {
+  const kind = (kind_id: string, name: string, parent_kind_id: string | null = null) => ({
+    kind_id, tenant: "t", name, aliases: [], parent_kind_id, origin: "induced" as const, state: "confirmed" as const, created_at: T, updated_at: T,
+  });
+  const kinds = [kind("product", "Product"), kind("rail", "Payment rail", "product")];
+
+  it("shows the kind and its trail where kinds are supplied", async () => {
+    pipeline({ "GET /api/proxy/graph/concepts/ledger": () => Response.json({ ...ledger, kind_id: "rail" }) });
+    render(<ConceptPanel canWrite kinds={kinds} />);
+    expect(await screen.findByText("Product › Payment rail")).toBeInTheDocument();
+  });
+
+  it("says No kind for an unkinded concept, and shows no Kind row without kinds", async () => {
+    pipeline();
+    const { unmount } = render(<ConceptPanel canWrite kinds={kinds} />);
+    expect(await screen.findByText("No kind")).toBeInTheDocument();
+    unmount();
+    render(<ConceptPanel canWrite />);
+    await screen.findByRole("dialog", { name: "Ledger" });
+    expect(screen.queryByText("Kind")).toBeNull();
+  });
+});
+
 describe("ConceptPanel states", () => {
   it("shows a skeleton until the concept arrives", async () => {
     pipeline();
@@ -208,12 +231,12 @@ describe("ConceptPanel actions", () => {
     expect(onOpenInMap).toHaveBeenCalledWith("ledger");
   });
 
-  it("hides Open full page while there is no concept page", async () => {
+  it("offers Open full page, to the ontology's concept page", async () => {
     pipeline();
     render(<ConceptPanel canWrite onOpenInMap={() => {}} />);
     fireEvent.keyDown(await screen.findByRole("button", { name: "More actions" }), { key: "Enter" });
     await screen.findByRole("menuitem", { name: "Merge into…" });
-    expect(screen.queryByRole("menuitem", { name: "Open full page" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Open full page" })).toHaveAttribute("href", "/ontology/concepts/ledger");
   });
 
   it("gives a reader no writes and no description editing", async () => {
@@ -223,7 +246,10 @@ describe("ConceptPanel actions", () => {
     for (const name of ["Promote", "Demote", "Edit", "Tombstone"]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
-    expect(screen.getByRole("button", { name: "Open in map" })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("button", { name: "More actions" }), { key: "Enter" });
+    expect(await screen.findByRole("menuitem", { name: "Open in map" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Open full page" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Merge into…" })).toBeNull();
   });
 });
 

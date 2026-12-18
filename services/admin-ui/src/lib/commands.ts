@@ -1,9 +1,17 @@
 import {
   Bot,
+  FilePenLine,
   GitBranch,
+  GitMerge,
+  Link2,
+  Tag,
+  Check,
+  FolderTree,
+  PencilLine,
   Keyboard,
   MessageSquareText,
   LogOut,
+  Network,
   type LucideIcon,
   Monitor,
   Moon,
@@ -14,6 +22,7 @@ import {
 } from "lucide-react";
 
 import { GO_TARGETS, RUN_NOW_INPUT_ID, RUN_NOW_SECTION_ID, goKeys } from "@/lib/nav";
+import { dispatchPageAction } from "@/lib/page-actions";
 import { shortcutKeys } from "@/lib/shortcuts";
 
 /** What a command may do, handed to it by the palette. */
@@ -44,6 +53,8 @@ export interface Command {
   run?: (context: CommandContext) => void;
   /** Offered only with a signed-in user, which is `oidc` mode. */
   signedInOnly?: boolean;
+  /** A page action: offered only on a path that matches, and never in the palette elsewhere. */
+  onPath?: RegExp;
   /**
    * `run` puts focus somewhere itself: a field, another dialog, or another
    * page. Otherwise the palette hands focus back to what opened it.
@@ -63,6 +74,18 @@ function startIngestionRun({ pathname, push }: CommandContext): void {
   } else {
     push(`/ingestion#${RUN_NOW_SECTION_ID}`);
   }
+}
+
+const CONCEPT_PAGE_PATH = /^\/ontology\/concepts\/([^/]+)$/;
+const KIND_PAGE_PATH = /^\/ontology\/kinds\/([^/]+)$/;
+
+/**
+ * A page action whose handler the page registers beside the dialog it opens
+ * (`usePageAction`), so no command is offered without something to run.
+ */
+function pageAction(command: Omit<Command, "group" | "run" | "movesFocus"> & { opensDialog?: boolean }): Command {
+  const { opensDialog = true, ...rest } = command;
+  return { ...rest, group: "Actions", run: () => dispatchPageAction(command.id), movesFocus: opensDialog };
 }
 
 /**
@@ -90,6 +113,77 @@ export const COMMANDS: Command[] = [
     icon: MessageSquareText,
     href: "/chat",
   },
+  {
+    id: "review-candidate-kinds",
+    title: "Review candidate kinds",
+    group: "Actions",
+    keywords: ["ontology", "kinds", "induction", "confirm", "reject", "candidate"],
+    icon: Network,
+    href: "/ontology/kinds?state=candidate",
+  },
+  {
+    id: "concept-open-in-map",
+    title: "Open this concept in the map",
+    group: "Actions",
+    keywords: ["graph", "map", "concept", "ontology"],
+    icon: Waypoints,
+    onPath: CONCEPT_PAGE_PATH,
+    run: ({ pathname, push }) => {
+      const id = CONCEPT_PAGE_PATH.exec(pathname)?.[1];
+      if (id) push(`/graph?tab=map&focus=${id}`);
+    },
+    movesFocus: true,
+  },
+  pageAction({
+    id: "concept-assign-kind",
+    title: "Assign kind",
+    keywords: ["concept", "ontology", "kind", "class", "type"],
+    icon: Tag,
+    onPath: CONCEPT_PAGE_PATH,
+  }),
+  pageAction({
+    id: "concept-edit-definition",
+    title: "Edit definition",
+    keywords: ["concept", "ontology", "description", "aliases", "rename"],
+    icon: FilePenLine,
+    onPath: CONCEPT_PAGE_PATH,
+  }),
+  pageAction({
+    id: "concept-add-link",
+    title: "Add link",
+    keywords: ["concept", "ontology", "document", "resource", "iri"],
+    icon: Link2,
+    onPath: CONCEPT_PAGE_PATH,
+  }),
+  pageAction({
+    id: "kind-confirm",
+    title: "Confirm kind",
+    keywords: ["kind", "ontology", "promote", "candidate", "review"],
+    icon: Check,
+    onPath: KIND_PAGE_PATH,
+    opensDialog: false,
+  }),
+  pageAction({
+    id: "kind-rename",
+    title: "Rename kind",
+    keywords: ["kind", "ontology", "name", "edit"],
+    icon: PencilLine,
+    onPath: KIND_PAGE_PATH,
+  }),
+  pageAction({
+    id: "kind-change-parent",
+    title: "Change parent",
+    keywords: ["kind", "ontology", "hierarchy", "broader", "move"],
+    icon: FolderTree,
+    onPath: KIND_PAGE_PATH,
+  }),
+  pageAction({
+    id: "kind-merge",
+    title: "Merge kind into…",
+    keywords: ["kind", "ontology", "combine", "duplicate"],
+    icon: GitMerge,
+    onPath: KIND_PAGE_PATH,
+  }),
   {
     id: "run-agent",
     title: "Run an agent",
@@ -162,9 +256,14 @@ export const COMMANDS: Command[] = [
   },
 ];
 
-/** The registry for the current auth mode: `none` mode has no one to sign out. */
-export function commandsFor(signedIn: boolean): Command[] {
-  return COMMANDS.filter((command) => signedIn || !command.signedInOnly);
+/**
+ * The registry for the current auth mode (`none` mode has no one to sign out)
+ * and page: a page action is offered only on the page it belongs to.
+ */
+export function commandsFor(signedIn: boolean, pathname?: string): Command[] {
+  return COMMANDS.filter(
+    (command) => (signedIn || !command.signedInOnly) && (!command.onPath || (pathname !== undefined && command.onPath.test(pathname))),
+  );
 }
 
 /** Commands that carry the typed text to the page that can use it. */
@@ -179,6 +278,13 @@ export function handoffCommands(query: string): Command[] {
       group: "Typed",
       icon: Search,
       href: `/vectors?q=${encoded}`,
+    },
+    {
+      id: "find-in-ontology",
+      title: `Find in ontology “${text}”`,
+      group: "Typed",
+      icon: Network,
+      href: `/ontology?q=${encoded}`,
     },
     {
       id: "find-concept",

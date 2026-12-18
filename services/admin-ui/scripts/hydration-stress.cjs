@@ -55,10 +55,11 @@ const DEFAULT_STATE = path.join(__dirname, "../e2e/.auth/alice.json");
 const STORAGE_STATE =
   process.env.STORAGE_STATE || (fs.existsSync(DEFAULT_STATE) ? DEFAULT_STATE : undefined);
 
-const SIDEBAR = ["/", "/graph", "/vectors", "/entities", "/queries", "/ingestion"];
+const SIDEBAR = ["/", "/graph", "/ontology", "/vectors", "/entities", "/queries", "/ingestion"];
 const SIDEBAR_NAMES = {
   "/": "Overview",
   "/graph": "Graph",
+  "/ontology": "Ontology",
   "/vectors": "Vectors",
   "/entities": "Entities",
   "/queries": "Queries",
@@ -101,6 +102,10 @@ async function main() {
   const seedPage = await seedBrowser.newPage({ storageState: STORAGE_STATE });
   const queryHref = await firstDetailHref(seedPage, "/queries", "/queries/");
   const entityHref = await firstDetailHref(seedPage, "/entities", "/entities/");
+  // The ontology's detail pages: a kind from the review list (all states), and a
+  // concept the browser lists for the smoke fixture's concept names.
+  const kindHref = await firstDetailHref(seedPage, "/ontology/kinds?state=all", "/ontology/kinds/");
+  const conceptHref = await firstDetailHref(seedPage, "/ontology?q=Smoke", "/ontology/concepts/");
   const landedOn = seedPage.url();
   await seedBrowser.close();
   if (!landedOn.startsWith(BASE_URL)) {
@@ -110,14 +115,31 @@ async function main() {
     );
     process.exit(2);
   }
-  if (!queryHref || !entityHref) {
+  if (!queryHref || !entityHref || !kindHref || !conceptHref) {
     console.error(
-      `hydration-stress: no seed data (queries=${queryHref}, entities=${entityHref}). ` +
+      `hydration-stress: no seed data (queries=${queryHref}, entities=${entityHref}, kind=${kindHref}, concept=${conceptHref}). ` +
         "Run `make smoke` or `make e2e` first.",
     );
     process.exit(2);
   }
-  const routes = ["/", "/queries", queryHref, "/vectors", "/entities", entityHref, "/ingestion", "/graph", "/chat", "/agent", "/connect", "/help"];
+  const routes = [
+    "/",
+    "/queries",
+    queryHref,
+    "/vectors",
+    "/entities",
+    entityHref,
+    "/ingestion",
+    "/graph",
+    "/ontology",
+    "/ontology/kinds",
+    kindHref,
+    conceptHref,
+    "/chat",
+    "/agent",
+    "/connect",
+    "/help",
+  ];
 
   const started = Date.now();
   await Promise.all(

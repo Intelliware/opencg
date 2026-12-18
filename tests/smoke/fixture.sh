@@ -8,6 +8,7 @@
 #   tests/smoke/fixture.sh sql QUERY                # run a query in Postgres, print rows (tA, "|")
 #   tests/smoke/fixture.sh create RUN_ID [stub|cloud]
 #   tests/smoke/fixture.sh ingest RUN_ID [stub|cloud] [CLASSIFICATION]
+#   tests/smoke/fixture.sh induce RUN_ID [stub|cloud]   # propose kinds from the copy's concepts
 #   tests/smoke/fixture.sh remove RUN_ID
 #   tests/smoke/fixture.sh paths  RUN_ID            # prints dir=… and prefix=…
 #   tests/smoke/fixture.sh prune  [KEEP_ID…]        # prune earlier copies (no deadline)
@@ -19,7 +20,7 @@ set -euo pipefail
 source "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
 usage() {
-  sed -n '2,15p' "$0" >&2
+  sed -n '2,16p' "$0" >&2
   exit 2
 }
 
@@ -113,6 +114,7 @@ case "$mode" in stub | cloud) ;; *) usage ;; esac
 case "$command" in
   create) fixture_create "$run_id" "$mode" ;;
   ingest) fixture_ingest "$run_id" "$mode" "$classification" ;;
+  induce) fixture_induce "$run_id" "$mode" ;;
   remove) fixture_remove "$run_id" ;;
   paths) printf 'dir=%s\nprefix=%s\n' "$(fixture_dir "$run_id")" "$(fixture_prefix "$run_id")" ;;
   *) usage ;;

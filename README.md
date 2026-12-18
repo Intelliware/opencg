@@ -23,7 +23,7 @@ It lets you:
 - **Retrieve** the most relevant context for a question, using meaning and keywords together, within a token budget.
 - **Govern** what each person sees: every fragment is classified, and a policy decides per request, so two people asking the same question can get different answers.
 - **Connect** Claude Code, Claude Desktop, Cursor, claude.ai or your own agents over MCP.
-- **Inspect** queries, vectors, entities and the knowledge graph in an admin UI, and confirm or reject extracted relationships.
+- **Inspect** queries, vectors, entities and the knowledge graph in an admin UI, browse the domain's vocabulary by kind, and confirm or reject extracted relationships.
 - **Observe** every request: an immutable audit row, an OpenTelemetry trace, and its token usage and estimated cost.
 
 openCG helps most when:
@@ -223,6 +223,7 @@ Then connect Claude Code, Claude Desktop or Cursor and follow the scripts in [`d
 | `/entities` | Browse, filter and sort entities, with each document's quality score; open one for its description, its model-written understanding (which you can rate), its lineage, or to tombstone it |
 | `/ingestion` | Connectors and their configured sources, recent runs, and a "Run now" form for git ingests |
 | `/graph` | An interactive map of the knowledge graph, plus concept search, candidate review and the relationship vocabulary |
+| `/ontology` | The domain's vocabulary: browse concepts by kind, review the kinds the model proposed, and open a concept to edit its kind, definition and links and to see where it came from |
 | `/chat` | Test: ask a question and see how the answer was built: the model's tool calls, the context it read, why each source was chosen, the graph behind it and the source of each citation |
 | `/agent` | Test: simulate an orchestrator agent. Give it a goal and see how it finds context in openCG and plans work for other agents; lookups are real, actions are simulated |
 | `/help` | Whether the services are answering, how to connect an AI tool, and every keyboard shortcut |

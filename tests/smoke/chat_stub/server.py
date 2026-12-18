@@ -20,6 +20,11 @@ def build_content(user_text: str) -> str:
     # The confidential copy's kind must stay apart from the public one (kinds
     # close in meaning are reused), so it derives only from confidential chunks.
     kind = "Privileged settlement matter" if run_id.endswith("-legal") else "Context catalogue"
+    # The ontology copy's concepts stay unkinded at ingest: a concept already
+    # kinded is never reassigned, and kind induction must be able to place the
+    # copy's two concepts in its "Catalogue kind" (add-ontology-admin-ui, e2e).
+    if run_id.endswith("-onto"):
+        kind = None
     return json.dumps(
         {
             "concepts": [
@@ -27,13 +32,13 @@ def build_content(user_text: str) -> str:
                     "name": catalogue,
                     "description": "Private knowledge selected for an AI tool.",
                     "aliases": [],
-                    "kind": kind,
+                    **({"kind": kind} if kind else {}),
                 },
                 {
                     "name": context,
                     "description": "The bounded context supplied to a model.",
                     "aliases": [],
-                    "kind": kind,
+                    **({"kind": kind} if kind else {}),
                 },
             ],
             "relations": [
@@ -55,6 +60,58 @@ def build_content(user_text: str) -> str:
                 },
             ],
         }
+    )
+
+
+def build_induction(user_text: str) -> str:
+    """The canned kind-induction response (add-ontology-admin-ui, e2e).
+
+    Every kind name carries the run ID that the sampled concepts' names carry,
+    so the suite touches only its own run's kinds. Three kinds: a parent, a
+    child holding both of the run's concepts, and a spare with no concepts for
+    the rename and merge flows.
+    """
+    match = re.search(r"Smoke catalogue ([A-Za-z0-9_-]+)", user_text)
+    run_id = match.group(1) if match else "unknown"
+    catalogue = f"Smoke catalogue {run_id}"
+    context = f"Context windows {run_id}"
+    return json.dumps(
+        {
+            "kinds": [
+                {
+                    "name": f"Domain area {run_id}",
+                    "definition": f"A broad area of the smoke domain for run {run_id}.",
+                    "examples": [],
+                },
+                {
+                    "name": f"Catalogue kind {run_id}",
+                    "definition": f"Concepts about private knowledge catalogues for run {run_id}.",
+                    "parent": f"Domain area {run_id}",
+                    "examples": [catalogue, context],
+                },
+                {
+                    "name": f"Spare kind {run_id}",
+                    "definition": f"A kind the e2e suite renames and merges for run {run_id}.",
+                    "examples": [],
+                },
+            ]
+        }
+    )
+
+
+def is_induction_request(messages: list[dict]) -> bool:
+    return any(
+        m.get("role") == "system"
+        and "You design a small domain ontology" in (m.get("content") or "")
+        for m in messages
+    )
+
+
+def is_classification_request(messages: list[dict]) -> bool:
+    return any(
+        m.get("role") == "system"
+        and "You assign each numbered concept to ONE kind" in (m.get("content") or "")
+        for m in messages
     )
 
 
@@ -236,6 +293,10 @@ class Handler(BaseHTTPRequestHandler):
                 "role": "assistant",
                 "content": build_understanding(user_text)
                 if is_understanding_request(messages)
+                else build_induction(user_text)
+                if is_induction_request(messages)
+                else json.dumps({"assignments": []})
+                if is_classification_request(messages)
                 else build_content(user_text),
             }
         )

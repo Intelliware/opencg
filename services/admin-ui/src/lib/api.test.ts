@@ -31,6 +31,12 @@ const {
   listGraphConcepts,
   traverseGraph,
   getGraphConcept,
+  listKinds,
+  getKind,
+  listConceptsByKind,
+  getConceptLinks,
+  getLineage,
+  listLinkVocab,
 } = await import("./api");
 const { PolicyUnavailableError } = await import("./policy");
 const { DELETE, GET: getEntityRoute, PATCH } = await import("@/app/api/proxy/entities/[id]/route");
@@ -316,5 +322,51 @@ describe("pipeline-call log line", () => {
     expect(line).toMatchObject({ level: "error", action: "tombstone this entity", method: "DELETE", error_type: "TypeError" });
     expect(line).not.toHaveProperty("status");
     expect(lines.join("\n")).not.toContain("secret-plan");
+  });
+});
+
+describe("ontology readers", () => {
+  const readers: [string, () => Promise<{ status: string }>, string][] = [
+    ["listKinds", () => listKinds(), "/graph/kinds?state=confirmed%2Ccandidate&limit=500"],
+    ["getKind", () => getKind("k1"), "/graph/kinds/k1"],
+    ["listConceptsByKind", () => listConceptsByKind({ kindId: "k1", offset: 50 }), "/graph/concepts?kind_id=k1&limit=50&offset=50"],
+    ["getConceptLinks", () => getConceptLinks("c1"), "/graph/concepts/c1/links"],
+    ["getLineage", () => getLineage("concept", "c1"), "/graph/lineage/concept/c1"],
+    ["listLinkVocab", () => listLinkVocab(), "/graph/link-vocab"],
+  ];
+
+  it.each(readers)("%s returns ok with the body on 200", async (_name, read, path) => {
+    fetchMock.mockResolvedValue(Response.json({ items: [], total: 0 }));
+    const result = await read();
+    expect(result).toEqual({ status: "ok", data: { items: [], total: 0 } });
+    expect(fetchMock.mock.calls[0][0]).toBe(`http://pipeline:8000${path}`);
+  });
+
+  it.each(readers)("%s returns missing on 404", async (_name, read) => {
+    fetchMock.mockResolvedValue(Response.json({ detail: "not found" }, { status: 404 }));
+    expect(await read()).toEqual({ status: "missing" });
+  });
+
+  it.each(readers)("%s returns policy_unavailable on a 503 policy outage", async (_name, read) => {
+    fetchMock.mockResolvedValue(Response.json({ detail: { code: "policy_unavailable" } }, { status: 503 }));
+    expect(await read()).toEqual({ status: "policy_unavailable" });
+  });
+
+  it.each(readers)("%s throws on any other 503", async (_name, read) => {
+    fetchMock.mockResolvedValue(Response.json({ detail: "down" }, { status: 503 }));
+    await expect(read()).rejects.toThrow("503");
+  });
+
+  it.each(readers)("%s sends a 403 to the permission-denied page", async (_name, read) => {
+    fetchMock.mockResolvedValue(new Response("{}", { status: 403 }));
+    await expect(read()).rejects.toThrow("NEXT_FORBIDDEN");
+  });
+
+  it("listConceptsByKind asks for unkinded concepts and a search", async () => {
+    fetchMock.mockResolvedValue(Response.json({ items: [], total: 0 }));
+    await listConceptsByKind({ unkinded: true, search: "wire", state: "confirmed" });
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "http://pipeline:8000/graph/concepts?unkinded=true&search=wire&state=confirmed&limit=50&offset=0",
+    );
   });
 });

@@ -5,6 +5,8 @@ import { test as base, expect, type APIRequestContext, type Page } from "@playwr
 import type {
   AuditRecord,
   ConceptDetail,
+  ConceptKind,
+  ConceptLink,
   ConceptListItem,
   EntityListItem,
   EntityListResponse,
@@ -25,17 +27,24 @@ export interface Run {
   /** Second fixture copy, ingested through the UI by ingestion.spec.ts. */
   uiRunId: string;
   uiFixtureDir: string;
+  /** The copy ontology.spec.ts edits (its own concepts, relationships and kinds). */
+  ontologyRunId: string;
+  /** The confidential:legal copy; set in oidc mode only. */
+  legalRunId: string | undefined;
 }
 
 function currentRun(): Run {
   const id = process.env.E2E_RUN_ID;
   const uiRunId = process.env.E2E_UI_RUN_ID;
-  if (!id || !uiRunId) throw new Error("E2E_RUN_ID is unset; run the suite through playwright.config.ts");
+  const ontologyRunId = process.env.E2E_ONTOLOGY_RUN_ID;
+  if (!id || !uiRunId || !ontologyRunId) throw new Error("E2E_RUN_ID is unset; run the suite through playwright.config.ts");
   return {
     id,
     prefix: `git://opencg-smoke-${id}/`,
     uiRunId,
     uiFixtureDir: `/tmp/opencg-smoke-${uiRunId}`,
+    ontologyRunId,
+    legalRunId: process.env.E2E_LEGAL_RUN_ID,
   };
 }
 
@@ -137,6 +146,38 @@ export class Pipeline {
     return (await this.edges("candidate")).filter(
       (edge) => ids.has(edge.from_concept_id) && ids.has(edge.to_concept_id),
     );
+  }
+
+  /** A kind by ID; `null` when the API answers 404 (hidden or missing). */
+  async kind(kindId: string): Promise<ConceptKind | null> {
+    const res = await this.get(`/graph/kinds/${kindId}`);
+    if (res.status() === 404) return null;
+    return this.json(res);
+  }
+
+  /** The run's kinds: the stub names every one of them "<something> <run ID>". */
+  async runKinds(runId: string): Promise<Record<"domain" | "catalogue" | "spare", ConceptKind>> {
+    const found = await this.json<{ items: ConceptKind[] }>(
+      await this.get("/graph/kinds?state=confirmed,candidate&limit=500"),
+    );
+    const named = (prefix: string) => found.items.find((item) => item.name === `${prefix} ${runId}`);
+    const domain = named("Domain area");
+    const catalogue = named("Catalogue kind");
+    const spare = named("Spare kind");
+    expect(domain && catalogue && spare, `run kinds for ${runId}`).toBeTruthy();
+    return { domain: domain!, catalogue: catalogue!, spare: spare! };
+  }
+
+  async links(conceptId: string): Promise<ConceptLink[]> {
+    return (await this.json<{ items: ConceptLink[] }>(await this.get(`/graph/concepts/${conceptId}/links`))).items;
+  }
+
+  /** A link written straight to the API, for the states the UI can't create (a candidate). */
+  async createLink(
+    conceptId: string,
+    link: { link_type: string; target_iri: string; label?: string; state?: "candidate" | "confirmed" },
+  ): Promise<ConceptLink> {
+    return this.json(await this.post(`/graph/concepts/${conceptId}/links`, link));
   }
 
   async vocabulary(): Promise<RelationshipType[]> {
