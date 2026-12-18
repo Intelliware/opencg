@@ -2,33 +2,114 @@ import type { Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
 
-// Entitled paging (fix-entitled-list-paging): the overview and the Entities
-// page count the signed-in user's visible rows, and every counted row can be
-// paged to.
+// The overview (redesign-admin-overview) and entitled paging
+// (fix-entitled-list-paging): every card and link, and the overview and the
+// Entities page count the signed-in user's visible rows, every one of which can
+// be paged to. Failure states are checked in vitest and Storybook, since
+// Playwright can't fault the admin UI's server-to-server reads.
 
 const digits = (text: string | null) => Number((text ?? "").replace(/[^\d]/g, ""));
 
-/** The Card whose title is `title`, inside the page's main content. */
+/** The overview card whose `h2` title is `title`. */
 function card(page: Page, title: string) {
   return page
-    .locator("main")
-    .getByText(title, { exact: true })
-    .locator("xpath=ancestor::*[contains(@class, 'rounded-xl')][1]");
+    .locator("main section")
+    .filter({ has: page.getByRole("heading", { level: 2, name: title, exact: true }) });
 }
 
-test("the overview's top sources add up to the Entities card", async ({ page }) => {
+const STAT_CARDS = [
+  { title: "Entities", href: "/entities", url: /\/entities$/ },
+  { title: "Queries, last 7 days", href: "/queries", url: /\/queries$/ },
+  { title: "Relationships to review", href: "/graph?tab=candidates", url: /\/graph\?tab=candidates$/ },
+  { title: "Connectors", href: "/ingestion", url: /\/ingestion$/ },
+];
+const PANELS = [
+  { title: "Query activity, last 14 days", href: "/queries", url: /\/queries$/ },
+  { title: "Entities by source", href: "/entities", url: /\/entities$/ },
+  { title: "Recent queries", href: "/queries", url: /\/queries$/ },
+  { title: "Recent ingestion runs", href: "/ingestion", url: /\/ingestion$/ },
+];
+
+/** The overview with every card resolved: no skeleton left. */
+async function loaded(page: Page) {
   await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1, name: "Overview", exact: true })).toBeVisible();
+  await expect(page.getByText("Loading…")).toHaveCount(0);
+}
+
+test("every card is there, titled and linked to its page", async ({ page, pipeline, run }) => {
+  // A question of this run's own, so Recent queries has a row to link to.
+  await pipeline.retrieve(`${run.id}-overview`, "amber-context protocol");
+  await loaded(page);
+  for (const { title, href } of [...STAT_CARDS, ...PANELS]) {
+    await expect(card(page, title), title).toBeVisible();
+    await expect(card(page, title).getByRole("link", { name: title, exact: true }), title).toHaveAttribute("href", href);
+  }
+  // No card is an error on a healthy stack.
+  await expect(page.getByRole("heading", { level: 3, name: "Couldn't load" })).toHaveCount(0);
+  await expect(page.locator("main")).not.toContainText("make ");
+});
+
+test("each card's link reaches its page", async ({ page }) => {
+  for (const { title, url } of [...STAT_CARDS, ...PANELS]) {
+    await loaded(page);
+    await card(page, title).getByRole("link", { name: title, exact: true }).click();
+    await expect(page, title).toHaveURL(url);
+  }
+});
+
+test("the Entities card equals the entity list's total for the signed-in user", async ({ page }) => {
+  await loaded(page);
   const entities = digits(await card(page, "Entities").locator(".text-2xl").textContent());
-  const ranked = card(page, "Top sources by entities");
-  await expect(ranked).toBeVisible();
-  const counts = (await ranked.locator("span.tabular-nums").allTextContents()).map(digits);
+  expect(entities).toBeGreaterThan(0);
+  await page.goto("/entities");
+  const line = page.getByText(/ matching · showing /);
+  await expect(line).toBeVisible();
+  expect(Number((await line.textContent())!.match(/^(\d+) matching/)![1])).toBe(entities);
+});
+
+test("the overview's top sources add up to the Entities card", async ({ page }) => {
+  await loaded(page);
+  const entities = digits(await card(page, "Entities").locator(".text-2xl").textContent());
+  const ranked = card(page, "Entities by source");
+  const counts = (await ranked.locator("li span.tabular-nums").allTextContents()).map(digits);
 
   expect(entities).toBeGreaterThan(0);
   expect(counts.length).toBeGreaterThan(0);
   const shown = counts.reduce((a, b) => a + b, 0);
-  // The card shows the top five sources; with five or fewer they cover every entity.
-  if (counts.length < 5) expect(shown).toBe(entities);
-  else expect(shown).toBeLessThanOrEqual(entities);
+  // The card shows the top five sources; with five or fewer it says nothing is left out.
+  if (await ranked.getByText(/^and \d+ more sources?$/).count()) expect(shown).toBeLessThanOrEqual(entities);
+  else expect(shown).toBe(entities);
+});
+
+test("a recent query opens its audit record", async ({ page, pipeline, run }) => {
+  const correlationId = `${run.id}-overview-open`;
+  await pipeline.retrieve(correlationId, "amber-context protocol");
+  const audit = await pipeline.auditFor(correlationId);
+  await loaded(page);
+  const link = card(page, "Recent queries").locator(`a[href="/queries/${audit.id}"]`);
+  await expect(link).toBeVisible();
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`/queries/${audit.id}$`));
+  await expect(page.getByRole("heading", { level: 1, name: `Audit #${audit.id}`, exact: true })).toBeVisible();
+});
+
+test("the getting-started links reach Run an ingestion and Connect", async ({ page }) => {
+  // The checklist shows only while a step is open, so a seeded stack hides it:
+  // check its links when it is there, and the destinations either way.
+  await loaded(page);
+  const checklist = page.getByRole("region", { name: "Get started" });
+  if (await checklist.count()) {
+    for (const link of await checklist.getByRole("link").all()) {
+      expect(["/ingestion#run-now", "/help#connect"]).toContain(await link.getAttribute("href"));
+    }
+  }
+
+  await page.goto("/ingestion#run-now");
+  await expect(page.getByLabel("Repository URL")).toBeFocused();
+
+  await page.goto("/help#connect");
+  await expect(page.locator("#connect")).toBeVisible();
 });
 
 /** `total` from the Entities page's "N matching · showing M" line. */

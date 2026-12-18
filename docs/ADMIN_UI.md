@@ -17,7 +17,7 @@ On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow ra
 
 | Page | What you can do there |
 |---|---|
-| Overview (`/`) | See recent queries, entity and candidate-edge counts, connectors and the top sources at a glance |
+| Overview (`/`) | See what's in your catalogue and how it's used: totals, recent queries, query activity, entities by source, connectors and recent ingestion runs, with a checklist for getting started |
 | Graph (`/graph`) | Explore an interactive map of the knowledge graph, search concepts, review candidate edges and edit the relationship vocabulary |
 | Vectors (`/vectors`) | Search the catalogue by meaning, and see each hit's score, source and snippet |
 | Entities (`/entities`) | Browse and filter entities, open one for its detail and lineage, or tombstone it |
@@ -29,6 +29,31 @@ On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow ra
 | Help and status (`/help`) | Check that the services are answering, find the MCP endpoint, and look up a shortcut |
 
 Help and status isn't in the sidebar. Reach it from the user menu, the palette, the `G` then `H` shortcut, or the "Check service status" link on an error page.
+
+## The overview
+
+The overview answers two questions: what is in your catalogue, and is anyone using it? Each card shows one fact, and its title links to the page that holds the detail. Every number counts only what you are allowed to see, so two people can see different totals.
+
+A card shows one of three things: its numbers, a short message saying there's nothing yet, or an error. Cards keep the same size in all three, so the page doesn't jump as they load.
+
+| Card | What it counts |
+|---|---|
+| Entities | The documents and chunks you can see |
+| Queries, last 7 days | Questions asked through MCP or the API in the past seven days. The overview reads the newest 200 queries, so a busy stack shows "200+" instead of an exact number |
+| Relationships to review | Relationships the graph extractor suggested that are waiting for review |
+| Connectors | How many connectors work, out of how many exist |
+| Query activity, last 14 days | Queries per day, with a bar for every day, including quiet ones. Days are UTC, and a busy stack starts the chart at the oldest day it fully covers |
+| Entities by source | The five sources with the most entities, each linking to the Entities page filtered to it |
+| Recent queries | The five newest questions, each linking to its audit record |
+| Recent ingestion runs | The five newest runs since ingestion last started. Ingestion keeps its run list in memory, so a restart empties it |
+
+### Getting started
+
+On a new stack, a "Get started" checklist sits above the cards with two steps. "Add a repository" is done when the catalogue holds at least one entity, and links to the run-an-ingestion form. "Connect an AI tool and ask it a question" is done when the audit log holds its first query, and links to the connect instructions on the help page. The checklist reads real data, so it never ticks a step you haven't done, and it disappears once both steps are done.
+
+### When a card shows an error
+
+A card that can't load its data says "Couldn't load" and names the service that failed, for example "Ingestion didn't answer." It never shows 0 in place of a number it couldn't read. Select **Retry** to fetch the page's data again without reloading, or **Check service status** to open the [help page](#the-help-page). The other cards keep working when one fails.
 
 ## The concept panel
 

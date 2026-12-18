@@ -185,15 +185,17 @@ Page bodies keep their layout until the follow-up slices; the overview only gets
 
 ### redesign-admin-overview
 
-- **Status:** ready
+- **Status:** in-progress
+- **Change:** [proposal](./openspec/changes/redesign-admin-overview/proposal.md)
 - **Size:** M
 - **Capabilities:** admin-ui
-- **Depends on:** redesign-admin-ui
+- **Depends on:** redesign-admin-ui, fix-entitled-list-paging
 - **Source:** redesign-admin-ui review (2026-12-02)
+- **Owner:** `emphilip`
 
 **Problem:** the overview misleads and doesn't help a newcomer. "Recent queries" is the length of a 100-row page, so it never passes 100, and "Top sources" counts only the first 200 entities. Every read turns a failed service into an empty list, so a stopped ingestion service shows zero connectors, not an error. On an empty stack the page is four zeros, and its empty state points to `make ingest-git` instead of the Run-now form.
 
-**Scope:** rebuild `/` on the `redesign-admin-ui` frame, from existing pipeline read endpoints only:
+**Scope:** rebuild `/` on the `redesign-admin-ui` frame, from existing pipeline read endpoints only, plus the visible totals and per-source counts that `fix-entitled-list-paging` adds (without them the entity and source cards stay wrong for anyone who can't see everything):
 - a fixed card grid that doesn't shift as cards load;
 - status-reporting reads that are shared per request and keep sign-in and permission redirects;
 - honest labels and card links;
@@ -365,6 +367,7 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 - a navigation map: the documents and graph concepts it reached, in order, as a numbered path over the graph, with dead ends;
 - a final report with an outcome, findings cited to sources and graph nodes, and gaps;
 - `lookup_graph` added to the tools both pages offer; its own action, limits and token accounting; nothing stored.
+
 
 ## Next
 

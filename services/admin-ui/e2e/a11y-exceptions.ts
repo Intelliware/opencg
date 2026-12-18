@@ -17,10 +17,7 @@
 export const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] as const;
 
 /** The follow-up items that redesign the page bodies this change leaves alone. */
-export type RedesignItem =
-  | "redesign-admin-overview"
-  | "redesign-admin-data-pages"
-  | "redesign-admin-graph-and-vectors";
+export type RedesignItem = "redesign-admin-data-pages" | "redesign-admin-graph-and-vectors";
 
 export interface RouteException {
   /** A route key from `e2e/routes.ts`, such as `/graph?tab=concepts` or `/entities/[id]`. */
@@ -58,26 +55,4 @@ export const PAGE_BODY = {
 
 export const ROUTE_EXCEPTIONS: readonly RouteException[] = [];
 
-const TREMOR_LEGEND =
-  "Tremor 3.18's chart legend renders its <ol> around <div>-wrapped <li> items, so the list's " +
-  "children aren't list items. No page shows it: the overview's chart turns the legend off. " +
-  "The overview rebuild replaces this card and its legend.";
-
-export const STORY_EXCEPTIONS: readonly StoryException[] = [
-  {
-    story: "admin-breakdowncard--default",
-    component: "BreakdownCard",
-    rule: "list",
-    target: "ol.tremor-Legend-root",
-    reason: TREMOR_LEGEND,
-    roadmapItem: "redesign-admin-overview",
-  },
-  {
-    story: "admin-breakdowncard--default",
-    component: "BreakdownCard",
-    rule: "listitem",
-    target: ".tremor-Legend-root li",
-    reason: TREMOR_LEGEND,
-    roadmapItem: "redesign-admin-overview",
-  },
-];
+export const STORY_EXCEPTIONS: readonly StoryException[] = [];
