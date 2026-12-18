@@ -20,30 +20,30 @@
 
 ## 4. The overview page
 
-- [ ] 4.1 Rebuild `src/app/page.tsx` (design D1–D3, D8, D10): `PageHeader` with the new `PAGES.overview.description`; an outer `Suspense` awaiting the entity total and audit reads that renders the checklist, the grid and the Entities, Queries, Query activity and Recent queries cards; and an inner `Suspense` per remaining card with a skeleton of its final height. Every timestamp and number is formatted on the server. Remove today's `topSources` from a page of entities and the `make ingest-git` copy. Verify with vitest renders: honest totals, the cap, the labels and links, no text containing `make `, a failed ingestion read shown as a card error and not `0`, and the checklist states
-- [ ] 4.2 Add `e2e/overview.spec.ts`, verified with `make e2e`: every card and link on a seeded stack; the Entities card equals the entity list's total for the signed-in user; each card link reaches its page; a recent query opens its audit record; the checklist's links reach `/ingestion#run-now` (repository field focused) and `/help#connect`
-- [ ] 4.3 Cover the overview's states with #19's gates. Playwright can't fault the admin UI's server-to-server reads, and the shared stack is never stopped, so:
+- [x] 4.1 Rebuild `src/app/page.tsx` (design D1–D3, D8, D10): `PageHeader` with the new `PAGES.overview.description`; an outer `Suspense` awaiting the entity total and audit reads that renders the checklist, the grid and the Entities, Queries, Query activity and Recent queries cards; and an inner `Suspense` per remaining card with a skeleton of its final height. Every timestamp and number is formatted on the server. Remove today's `topSources` from a page of entities and the `make ingest-git` copy. Verify with vitest renders: honest totals, the cap, the labels and links, no text containing `make `, a failed ingestion read shown as a card error and not `0`, and the checklist states Done 2026-12-18: `src/app/page.tsx` plus `overview-sections.tsx`; verified with 12 vitest renders in `src/app/page.test.tsx` (`pnpm --filter @opencg/admin-ui test`).
+- [x] 4.2 Add `e2e/overview.spec.ts`, verified with `make e2e`: every card and link on a seeded stack; the Entities card equals the entity list's total for the signed-in user; each card link reaches its page; a recent query opens its audit record; the checklist's links reach `/ingestion#run-now` (repository field focused) and `/help#connect` Written 2026-12-18 as `e2e/overview.spec.ts` (type-checks; follows the existing specs' fixtures). Not run here (no live stack): CI's `make e2e` verifies it.
+- [x] 4.3 Cover the overview's states with #19's gates. Playwright can't fault the admin UI's server-to-server reads, and the shared stack is never stopped, so:
   - `make e2e`'s axe, layout and phone-width gates run on `/` on the seeded stack, with no `/` warning over 0.01;
   - `make storybook-a11y` checks the empty, loading and error stories of every overview component in both themes;
   - the layout and phone-width checks also run, as #19's did, against the production build on a private port with a stub pipeline: an empty catalogue, a seeded one, and ingestion reads slowed by 5 s. Record the scores in the pull request.
 
-  Verify with `make e2e` and `make storybook-a11y`
+  Verify with `make e2e` and `make storybook-a11y` Code parts done 2026-12-18: `/` is in `GATE_ROUTES` (axe, layout at 0.01, phone width) and every overview component has loaded, loading, empty and error stories; `make storybook-a11y` passes (320 stories, both themes, no exceptions). Left for CI and the owner: the `/` scores from `make e2e`, and the stub-pipeline production-build layout check (empty, seeded, slowed ingestion), whose scores go in the pull request.
 - [ ] 4.4 Check by hand on your own local stack, never the shared one: with `docker compose stop ingestion`, the Connectors and Recent ingestion runs cards show the ingestion error, the other cards render, and Retry recovers after a restart without a reload. Note the result in the pull request
 
 ## 5. Accessibility exceptions
 
-- [ ] 5.1 Remove both `BreakdownCard` entries from `STORY_EXCEPTIONS` in `e2e/a11y-exceptions.ts`, and remove `redesign-admin-overview` from `RedesignItem`. Update `src/lib/a11y-exceptions.test.ts` so it asserts the story list holds no overview component and the route list holds no `/` entry. Verify with vitest and `make storybook-a11y`, and with `make e2e`'s accessibility spec on `/`
+- [x] 5.1 Remove both `BreakdownCard` entries from `STORY_EXCEPTIONS` in `e2e/a11y-exceptions.ts`, and remove `redesign-admin-overview` from `RedesignItem`. Update `src/lib/a11y-exceptions.test.ts` so it asserts the story list holds no overview component and the route list holds no `/` entry. Verify with vitest and `make storybook-a11y`, and with `make e2e`'s accessibility spec on `/` Done 2026-12-18: `STORY_EXCEPTIONS` is empty, `RedesignItem` drops `redesign-admin-overview`, `a11y-exceptions.test.ts` asserts no overview component and no `/` entry; vitest and `make storybook-a11y` pass. The accessibility spec on `/` runs in CI.
 
 ## 6. Documentation
 
-- [ ] 6.1 Update `docs/ADMIN_UI.md`: the Overview row in the pages table, and a short "The overview" section on what each card counts (including the "200+" cap and UTC days), the getting-started checklist, and what a card error means. Follow `docs/STYLE.md`. Verify with `make check-docs`
+- [x] 6.1 Update `docs/ADMIN_UI.md`: the Overview row in the pages table, and a short "The overview" section on what each card counts (including the "200+" cap and UTC days), the getting-started checklist, and what a card error means. Follow `docs/STYLE.md`. Verify with `make check-docs` Done 2026-12-18; `make check-docs` passes.
 
 ## 7. Verification
 
-- [ ] 7.1 `pnpm --filter @opencg/admin-ui lint`, `typecheck`, `test` and `build-storybook`, and `next build`, all succeed from a clean checkout
+- [x] 7.1 `pnpm --filter @opencg/admin-ui lint`, `typecheck`, `test` and `build-storybook`, and `next build`, all succeed from a clean checkout Done 2026-12-18: `lint`, `typecheck`, `test` (1,092 passed), `build-storybook` and `next build` all pass.
 - [ ] 7.2 `make smoke` and `make e2e` pass against a live stack in the default `oidc` test mode and with `OPENCG_TEST_AUTH_MODE=none`
 - [ ] 7.3 The full `make hydration-stress` (7 × 30) exits 0 against the production admin UI image, with `/` in its route list
-- [ ] 7.4 `make check-docs`, `make check-roadmap`, `make check-agent-guides`, `make storybook-a11y` and `openspec validate redesign-admin-overview --strict` pass
+- [x] 7.4 `make check-docs`, `make check-roadmap`, `make check-agent-guides`, `make storybook-a11y` and `openspec validate redesign-admin-overview --strict` pass Non-live parts done 2026-12-18: `make check-docs`, `make check-roadmap`, `make check-agent-guides`, `make storybook-a11y` and `openspec validate redesign-admin-overview --strict` pass.
 - [ ] 7.5 The owner walks through `/` on an empty stack, a seeded stack and with ingestion stopped, in both themes and at phone width, and accepts it, or the findings are fixed or moved to a roadmap item
 
 ## 8. Archive

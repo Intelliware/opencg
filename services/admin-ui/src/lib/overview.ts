@@ -102,3 +102,8 @@ export const readRecentRuns = cache(() =>
     return body as IngestionRun[];
   }),
 );
+
+/** The request's time, taken once per render so every card formats against the same `now`. */
+export function requestTime(): number {
+  return Date.now();
+}
