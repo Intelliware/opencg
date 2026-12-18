@@ -1,9 +1,8 @@
-import Link from "next/link";
-
 import type { RelatedGroup } from "@/lib/ontology";
 import { stateLabel } from "@/lib/ontology";
 import { cn } from "@/lib/utils";
 
+import { ConceptNameLink } from "./ConceptNameLink";
 import { RelationshipTypeBadge } from "./RelationshipTypeBadge";
 
 export interface ConceptRelationsProps {
@@ -26,7 +25,7 @@ export function ConceptRelations({ groups, className }: ConceptRelationsProps) {
               <ul className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
                 {group.items.map((item) => (
                   <li key={item.edgeId} className="min-w-0 break-words">
-                    <Link href={`/ontology/concepts/${encodeURIComponent(item.peer.concept_id)}`}>{item.peer.name}</Link>
+                    <ConceptNameLink conceptId={item.peer.concept_id}>{item.peer.name}</ConceptNameLink>
                     {item.state === "candidate" ? <span className="ml-1 rounded border px-1 text-xs text-warning-fg">{stateLabel(item.state)}</span> : null}
                   </li>
                 ))}

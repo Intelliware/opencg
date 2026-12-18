@@ -17,10 +17,12 @@ const REQUIRED_ACTIONS: Record<string, string> = {
   "collapse or expand the sidebar": "sidebar",
   "show keyboard shortcuts": "shortcuts",
   "sign out in oidc mode": "sign-out",
+  "review candidate kinds": "review-candidate-kinds",
 };
 const REQUIRED_HANDOFFS: Record<string, string> = {
   "search vectors for the typed text": "search-vectors",
   "find a concept by the typed text": "find-concept",
+  "find in the ontology by the typed text": "find-in-ontology",
 };
 
 function context(overrides: Partial<CommandContext> = {}): CommandContext {
@@ -96,7 +98,36 @@ describe("filtering by auth mode", () => {
   });
 
   it("keeps everything else in both modes", () => {
-    expect(commandsFor(false)).toHaveLength(COMMANDS.length - 1);
+    expect(commandsFor(false)).toHaveLength(COMMANDS.filter((c) => !c.signedInOnly && !c.onPath).length);
+  });
+});
+
+describe("ontology commands", () => {
+  it("goes to Ontology with G K", () => {
+    const go = command("go-k");
+    expect(go.title).toBe("Go to Ontology");
+    expect(go.shortcut).toBe("g k");
+    expect(go.href).toBe("/ontology");
+  });
+
+  it("reviews candidate kinds on the Kinds page's candidate tab", () => {
+    expect(command("review-candidate-kinds").href).toBe("/ontology/kinds?state=candidate");
+  });
+
+  it("carries the typed text to the ontology's search", () => {
+    const find = handoffCommands("e-transfer & co").find((c) => c.id === "find-in-ontology");
+    expect(find?.title).toBe("Find in ontology “e-transfer & co”");
+    expect(find?.href).toBe("/ontology?q=e-transfer%20%26%20co");
+  });
+
+  it("offers Open in map only on a concept page, and goes to that concept on the map", () => {
+    expect(commandsFor(false, "/ontology/concepts/c1").some((c) => c.id === "concept-open-in-map")).toBe(true);
+    for (const path of ["/ontology", "/ontology/kinds/c1", "/graph", undefined]) {
+      expect(commandsFor(false, path).some((c) => c.id === "concept-open-in-map"), String(path)).toBe(false);
+    }
+    const ctx = context({ pathname: "/ontology/concepts/c1" });
+    command("concept-open-in-map").run?.(ctx);
+    expect(ctx.push).toHaveBeenCalledWith("/graph?tab=map&focus=c1");
   });
 });
 

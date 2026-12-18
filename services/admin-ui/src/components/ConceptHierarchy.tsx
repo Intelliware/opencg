@@ -1,9 +1,10 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 
 import type { HierarchyItem } from "@/lib/ontology";
 import { stateLabel } from "@/lib/ontology";
 import { cn } from "@/lib/utils";
+
+import { ConceptNameLink } from "./ConceptNameLink";
 
 export interface ConceptHierarchyProps {
   broader: readonly HierarchyItem[];
@@ -23,9 +24,9 @@ function Column({ title, items, empty, renderMenu }: { title: string; items: rea
         <ul className="space-y-1 text-sm">
           {items.map((item) => (
             <li key={item.edgeId} className="flex items-center gap-2">
-              <Link href={`/ontology/concepts/${encodeURIComponent(item.peer.concept_id)}`} className="min-w-0 break-words">
+              <ConceptNameLink conceptId={item.peer.concept_id} className="min-w-0 break-words">
                 {item.peer.name}
-              </Link>
+              </ConceptNameLink>
               {item.state === "candidate" ? <span className="rounded border px-1 text-xs text-warning-fg">{stateLabel(item.state)}</span> : null}
               {renderMenu ? <span className="ml-auto shrink-0">{renderMenu(item)}</span> : null}
             </li>

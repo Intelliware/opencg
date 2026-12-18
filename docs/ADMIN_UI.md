@@ -155,6 +155,7 @@ Press `?` anywhere outside a text field to see this list in the admin UI.
 | `⌘K` or `Ctrl+K` | Open or close the command palette |
 | `G` then `O` | Go to Overview |
 | `G` then `G` | Go to Graph |
+| `G` then `K` | Go to Ontology |
 | `G` then `V` | Go to Vectors |
 | `G` then `E` | Go to Entities |
 | `G` then `Q` | Go to Queries |

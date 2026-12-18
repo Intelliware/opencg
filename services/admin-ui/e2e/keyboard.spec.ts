@@ -173,6 +173,15 @@ test.describe("the command palette", () => {
     await expect(page.getByPlaceholder("Search concepts", { exact: true })).toHaveValue("catalogue");
   });
 
+  test("hands typed text to the ontology's search", async ({ page }) => {
+    await page.goto("/");
+    await openPalette(page);
+    await paletteInput(page).fill("catalogue");
+    await palette(page).getByRole("option", { name: "Find in ontology “catalogue”" }).click();
+    await expect(page).toHaveURL(`${ADMIN_URL}/ontology?q=catalogue`);
+    await expect(page.getByLabel("Find in ontology").filter({ visible: true })).toHaveValue("catalogue");
+  });
+
   test.describe("signing out", () => {
     test.skip(TEST_AUTH_MODE !== "oidc", "OPENCG_TEST_AUTH_MODE=none: there is no one to sign out");
     test.use({ storageState: { cookies: [], origins: [] } });

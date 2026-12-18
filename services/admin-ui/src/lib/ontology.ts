@@ -262,3 +262,19 @@ export function splitNeighbours(conceptId: string, neighbours: readonly Neighbou
   out.related = [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([type, items]) => ({ type, items }));
   return out;
 }
+
+// --- URLs ----------------------------------------------------------------------
+
+/** The concept states `/ontology` shows unless the URL says otherwise. */
+export const DEFAULT_CONCEPT_STATE = "confirmed,candidate";
+
+/** `/ontology` with the given URL state; undefined and default values stay out of the query. */
+export function ontologyHref(params: { kind?: string; q?: string; state?: string; offset?: number }): string {
+  const qs = new URLSearchParams();
+  if (params.kind) qs.set("kind", params.kind);
+  if (params.q) qs.set("q", params.q);
+  if (params.state && params.state !== DEFAULT_CONCEPT_STATE) qs.set("state", params.state);
+  if (params.offset) qs.set("offset", String(params.offset));
+  const query = qs.toString();
+  return query ? `/ontology?${query}` : "/ontology";
+}

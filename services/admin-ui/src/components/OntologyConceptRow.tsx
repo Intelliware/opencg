@@ -1,6 +1,5 @@
 import type { ConceptKind, ConceptListItem } from "@opencg/shared";
-import Link from "next/link";
-
+import { ConceptNameLink } from "./ConceptNameLink";
 import { stateClass, stateLabel } from "@/lib/ontology";
 import { cn } from "@/lib/utils";
 
@@ -15,8 +14,8 @@ export interface OntologyConceptRowProps {
 export function OntologyConceptRow({ concept, kind, className }: OntologyConceptRowProps) {
   const aliases = concept.aliases.slice(0, 3);
   return (
-    <Link
-      href={`/ontology/concepts/${encodeURIComponent(concept.concept_id)}`}
+    <ConceptNameLink
+      conceptId={concept.concept_id}
       className={cn(
         "grid grid-cols-[1fr_auto] items-center gap-3 border-b px-2 py-2.5 text-sm text-foreground no-underline transition-colors hover:bg-accent/50",
         className,
@@ -28,6 +27,6 @@ export function OntologyConceptRow({ concept, kind, className }: OntologyConcept
         {aliases.length ? <span className="mt-0.5 block text-xs text-fg-muted">{aliases.join(", ")}</span> : null}
       </span>
       <span className={cn("text-xs font-medium", stateClass(concept.state))}>{stateLabel(concept.state)}</span>
-    </Link>
+    </ConceptNameLink>
   );
 }

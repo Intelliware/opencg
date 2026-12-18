@@ -4,6 +4,7 @@ import {
   Keyboard,
   MessageSquareText,
   LogOut,
+  Network,
   type LucideIcon,
   Monitor,
   Moon,
@@ -44,6 +45,8 @@ export interface Command {
   run?: (context: CommandContext) => void;
   /** Offered only with a signed-in user, which is `oidc` mode. */
   signedInOnly?: boolean;
+  /** A page action: offered only on a path that matches, and never in the palette elsewhere. */
+  onPath?: RegExp;
   /**
    * `run` puts focus somewhere itself: a field, another dialog, or another
    * page. Otherwise the palette hands focus back to what opened it.
@@ -64,6 +67,8 @@ function startIngestionRun({ pathname, push }: CommandContext): void {
     push(`/ingestion#${RUN_NOW_SECTION_ID}`);
   }
 }
+
+const CONCEPT_PAGE_PATH = /^\/ontology\/concepts\/([^/]+)$/;
 
 /**
  * The command registry: every page, and every action the shell offers. The
@@ -89,6 +94,27 @@ export const COMMANDS: Command[] = [
     keywords: ["chat", "sandbox", "answer", "model", "why"],
     icon: MessageSquareText,
     href: "/chat",
+  },
+  {
+    id: "review-candidate-kinds",
+    title: "Review candidate kinds",
+    group: "Actions",
+    keywords: ["ontology", "kinds", "induction", "confirm", "reject", "candidate"],
+    icon: Network,
+    href: "/ontology/kinds?state=candidate",
+  },
+  {
+    id: "concept-open-in-map",
+    title: "Open this concept in the map",
+    group: "Actions",
+    keywords: ["graph", "map", "concept", "ontology"],
+    icon: Waypoints,
+    onPath: CONCEPT_PAGE_PATH,
+    run: ({ pathname, push }) => {
+      const id = CONCEPT_PAGE_PATH.exec(pathname)?.[1];
+      if (id) push(`/graph?tab=map&focus=${id}`);
+    },
+    movesFocus: true,
   },
   {
     id: "run-agent",
@@ -162,9 +188,14 @@ export const COMMANDS: Command[] = [
   },
 ];
 
-/** The registry for the current auth mode: `none` mode has no one to sign out. */
-export function commandsFor(signedIn: boolean): Command[] {
-  return COMMANDS.filter((command) => signedIn || !command.signedInOnly);
+/**
+ * The registry for the current auth mode (`none` mode has no one to sign out)
+ * and page: a page action is offered only on the page it belongs to.
+ */
+export function commandsFor(signedIn: boolean, pathname?: string): Command[] {
+  return COMMANDS.filter(
+    (command) => (signedIn || !command.signedInOnly) && (!command.onPath || (pathname !== undefined && command.onPath.test(pathname))),
+  );
 }
 
 /** Commands that carry the typed text to the page that can use it. */
@@ -179,6 +210,13 @@ export function handoffCommands(query: string): Command[] {
       group: "Typed",
       icon: Search,
       href: `/vectors?q=${encoded}`,
+    },
+    {
+      id: "find-in-ontology",
+      title: `Find in ontology “${text}”`,
+      group: "Typed",
+      icon: Network,
+      href: `/ontology?q=${encoded}`,
     },
     {
       id: "find-concept",
