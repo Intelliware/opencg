@@ -31,6 +31,7 @@ from typing import Any
 
 from fastapi import Request
 
+from opencg_pipeline import security
 from opencg_pipeline.graph.entitlement import GraphView
 
 COMMUNITY_VIEW_NAMESPACE = uuid.UUID("5b0f6a3e-2c1d-4e8f-9a7b-3d6c1e0f4a82")
@@ -64,7 +65,7 @@ async def current_run(request: Request) -> dict[str, Any] | None:
     """The current successful run, or None when communities are disabled or none ran."""
     if not _cfg(request).enabled:
         return None
-    return await request.app.state.graph.current_community_run(tenant=request.app.state.cfg.tenant)
+    return await request.app.state.graph.current_community_run(tenant=security.tenant_of(request))
 
 
 async def communities_of(
@@ -73,7 +74,7 @@ async def communities_of(
     if run is None:
         return {}
     return await request.app.state.graph.communities_of_concepts(
-        tenant=request.app.state.cfg.tenant,
+        tenant=security.tenant_of(request),
         run_id=str(run["run_id"]),
         concept_ids=list(dict.fromkeys(str(c) for c in concept_ids)),
     )
@@ -91,7 +92,7 @@ async def load(
     if run is None or not ids:
         return {}
     return await request.app.state.graph.load_communities(
-        tenant=request.app.state.cfg.tenant,
+        tenant=security.tenant_of(request),
         run_id=str(run["run_id"]),
         community_ids=ids,
         summaries=summaries and _cfg(request).summaries.enabled,

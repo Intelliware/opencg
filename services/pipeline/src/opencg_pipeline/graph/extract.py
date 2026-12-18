@@ -222,7 +222,7 @@ async def extract_for_chunk(
     chunk_entity_id: str | None = None,
     vocabulary: list[str],
     chat: ChatProvider,
-    tenant: str = "default",
+    tenant: str,
     min_confidence: float = 0.6,
     timeout_seconds: float = 30.0,
     kinds: Sequence[KindEntry] = (),

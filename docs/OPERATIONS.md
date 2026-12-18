@@ -223,7 +223,7 @@ OPENCG__AUTH__OIDC__ISSUER=https://login.microsoftonline.com/<tenant-id>/v2.0
 OPENCG__AUTH__OIDC__AUDIENCE=opencg            # the `aud` your IdP puts in access tokens
 OPENCG__AUTH__OIDC__PRINCIPAL_CLAIM=preferred_username   # falls back to `sub`
 OPENCG__AUTH__OIDC__ROLES_CLAIM=roles          # dotted path: realm_access.roles, groups, ...
-OPENCG__AUTH__OIDC__TENANT_CLAIM=              # empty = OPENCG__TENANT; when set, tokens without it get 401
+OPENCG__AUTH__OIDC__TENANT_CLAIM=              # empty = OPENCG__TENANT; when set, tokens without it get 401, and its value must be in OPENCG__TENANCY__TENANTS
 OPENCG__ADMIN_UI__OIDC__CLIENT_ID=<admin UI client id>
 OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET=<secret>
 OPENCG__ADMIN_UI__PUBLIC_URL=https://opencg-admin.example.com
@@ -308,6 +308,18 @@ The names are the active lines in `.env.keycloak.example`: `OPENCG__KEYCLOAK__DB
 
 Rollback: on the previous version of openCG, restore `.env` with `cp -p .env.bak-keycloak-split .env.bak-restore && mv -f .env.bak-restore .env`, which also works when `.env` is read-only (or put the lines back by hand), and delete `.env.keycloak`. Your catalogue data is untouched. With the bundled Keycloak, step 6 may have created the `keycloak` role and database in Postgres if they were missing, and it always sets that role's password to the one in `.env.keycloak`. Rolling back leaves both in place, which is harmless: the previous version uses the same role, database and password.
 
+## Tenants
+
+A tenant is one organisation's slice of a shared deployment. Every catalogue row, vector, concept, edge and audit row belongs to exactly one tenant, and a caller sees only their own tenant's data: another tenant's items answer as if they did not exist.
+
+1. List the tenants your deployment serves in `OPENCG__TENANCY__TENANTS`, comma-separated (a single name needs no comma). It defaults to `OPENCG__TENANT`, which must be in the list.
+2. In `oidc` mode, set `OPENCG__AUTH__OIDC__TENANT_CLAIM` to the claim that holds each caller's tenant. A token naming a tenant that is not listed gets `403 tenant_unknown`, so a deployment that already set the claim must list its tenants before it upgrades.
+3. Ingest for a tenant with the CLI's `--tenant` option (it must be listed, and defaults to `OPENCG__TENANT`); `POST /run/git` uses the caller's tenant.
+
+The relationship vocabulary is shared by the whole deployment, so only the deployment tenant can change it (`403 vocab_deployment_only` for anyone else). The bundled Keycloak realm puts every dev user in `default`; it has no second tenant yet.
+
+Vectors need no re-ingest: every point already carries its `tenant`, and the pipeline adds a tenant index to each collection when it starts. A point with no `tenant` can no longer be found.
+
 ## Configuration
 
 A single `opencg.yaml` file is the source of truth. Environment variables override file values using the convention `OPENCG__<SECTION>__<KEY>` (double underscore separates nesting levels). Copy `.env.example` to `.env` and edit it.
@@ -329,7 +341,8 @@ The bundled Keycloak's secrets go in a second file, `.env.keycloak`, which reach
 
 | Key | Default | Notes |
 |---|---|---|
-| `OPENCG__TENANT` | `default` | Single-tenant deploy slug. |
+| `OPENCG__TENANT` | `default` | The deployment tenant: the one `none` mode serves, the one the shared relationship vocabulary belongs to, and the default for ingestion's `--tenant`. |
+| `OPENCG__TENANCY__TENANTS` | `OPENCG__TENANT` | The tenants this deployment serves, comma-separated. Must include `OPENCG__TENANT`. A caller whose token names any other tenant gets `403 tenant_unknown`. See [Tenants](#tenants). |
 | `OPENCG__IDENTITY__PRINCIPAL` | `local-dev` | Stubbed identity. Replace before any non-dev deploy. |
 | `OPENCG__IDENTITY__ROLES` | `admin,reader` | Comma-separated list. |
 | `OPENCG__POSTGRES__USER` / `__PASSWORD` / `__DB` | `opencg` / `opencg` / `opencg` | Compose creates the database with these and derives `OPENCG__POSTGRES__URL` from them. **Change the password** for anything beyond local use. It only takes effect when the volume is first created, so change it before the first `make up-d`, or run `make down-v`. |
@@ -1491,6 +1504,7 @@ The service name is a stream label; `trace_id`, `span_id`, `correlation_id` and 
 | `opencg_retrieval_superseded_total` | `tenant`, `action` (`excluded`, `demoted`) | pipeline |
 | `opencg_intent_classifications_total` | `tenant`, `intent` (a label, or `none`), `outcome` (`classified`, `rule`, `skipped_long`, `fallback_timeout`, `fallback_error`, `fallback_invalid`) | pipeline |
 | `opencg_retrieval_coverage_total` | `tenant`, `level` (`strong`, `partial`, `weak`, `none`, `unavailable`) | pipeline |
+| `opencg_wrong_tenant_hits_total` | `stage` | pipeline |
 | `opencg_structured_routing_total` | `tenant`, `outcome` (`suggested`, `forwarded`, `no_credential`, `failed`, `denied`, `policy_unavailable`) | pipeline |
 | `opencg_ossie_imports_total` | `outcome` (`imported`, `unchanged`, `rejected`, `error`) | pipeline |
 

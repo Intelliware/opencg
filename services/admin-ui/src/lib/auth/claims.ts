@@ -36,6 +36,8 @@ function asRoles(raw: unknown): string[] | undefined {
 export interface Identity {
   principal: string;
   roles: string[];
+  /** The caller's tenant, when a tenant claim is configured and present. */
+  tenant?: string;
 }
 
 /** Access-token claims first, then ID-token claims; principal falls back to `sub`. */
@@ -43,6 +45,7 @@ export function identityFromClaims(
   sources: Array<Claims | null | undefined>,
   principalClaim: string,
   rolesClaim: string,
+  tenantClaim = "",
 ): Identity {
   const pick = (path: string) => {
     for (const claims of sources) {
@@ -52,8 +55,10 @@ export function identityFromClaims(
     return undefined;
   };
   const principal = pick(principalClaim) ?? pick("sub");
+  const tenant = tenantClaim ? pick(tenantClaim) : undefined;
   return {
     principal: typeof principal === "string" ? principal : "unknown",
     roles: asRoles(pick(rolesClaim)) ?? [],
+    ...(typeof tenant === "string" && tenant ? { tenant } : {}),
   };
 }

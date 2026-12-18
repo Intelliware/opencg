@@ -443,6 +443,7 @@ async def test_extraction_over_the_adapter_is_accounted():
     chat = _chat()
     try:
         result, _ = await extract_for_chunk(
+            tenant="default",
             chunk_text="The wire service depends on the gateway.",
             vocabulary=["depends_on"],
             chat=chat,
@@ -466,7 +467,9 @@ async def test_unpriced_hosted_model_counted_as_unpriced():
         base_url="https://api.openai.com/v1", model="gpt-4o-mini", provider="openai"
     )
     try:
-        await extract_for_chunk(chunk_text="text", vocabulary=["depends_on"], chat=chat)
+        await extract_for_chunk(
+            tenant="default", chunk_text="text", vocabulary=["depends_on"], chat=chat
+        )
     finally:
         await chat.close()
     after = metrics.REGISTRY.get_sample_value("opencg_cost_unpriced_tokens_total", labels)
