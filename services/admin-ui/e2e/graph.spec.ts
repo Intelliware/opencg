@@ -113,6 +113,10 @@ test("the concept panel shows its source documents and edits the first one's des
     await sources.getByRole("button", { name: "Edit", exact: true }).click();
     await sources.getByRole("textbox").fill(text);
     await sources.getByRole("button", { name: "Save", exact: true }).click();
+    // The editor closes only once the PATCH has resolved. Waiting for the text alone
+    // would match the textarea itself (React mirrors a typed value into its
+    // defaultValue, i.e. its text), and the goto below would race the save.
+    await expect(sources.getByRole("textbox")).toHaveCount(0);
     await expect(sources.getByText(text)).toBeVisible();
 
     await page.goto(href!);

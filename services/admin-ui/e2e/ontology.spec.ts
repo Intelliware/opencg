@@ -235,8 +235,10 @@ test.describe("as alice (admin): browse and edit", () => {
 
   test("a missing kind and a missing concept show the not-found state", async ({ page }) => {
     for (const path of [`/ontology/kinds/${MISSING_ID}`, `/ontology/concepts/${MISSING_ID}`]) {
-      const response = await page.goto(path);
-      expect(response?.status(), path).toBe(404);
+      // Answers 200, not 404: the segment's loading.tsx has already started the
+      // stream when the read finds nothing (see frame.spec.ts); the page is the not-found state.
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1, name: "We couldn't find that page" }), path).toBeVisible();
     }
   });
 });
@@ -286,7 +288,8 @@ test.describe("entitlement", () => {
       ]) {
         const hidden = await frame(page, legalPath);
         const missing = await frame(page, randomPath);
-        expect(hidden.status, legalPath).toBe(404);
+        // Not the status: loading.tsx streams a 200 first. The not-found state is the page itself.
+        expect(hidden.main, legalPath).toContain("We couldn't find that page");
         expect(hidden, legalPath).toEqual(missing);
         expect(hidden.main).not.toContain(copy.kindName);
         expect(hidden.main).not.toContain(copy.conceptName);
