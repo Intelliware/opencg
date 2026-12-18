@@ -25,6 +25,7 @@ export function graphAction(method: string, path: string[]): string {
   if (verb === "promote" || verb === "demote" || verb === "deprecate") return `${verb} this ${noun}`;
   if (path[1] === "merge") return resource === "kinds" ? "merge kinds" : "merge concepts";
   if (path[1] === "induce") return "induce kinds";
+  if (method === "DELETE" && resource === "links") return "remove this link";
   if (method === "DELETE") return resource === "kinds" ? "reject this kind" : `tombstone this ${noun}`;
   if (method === "POST" && path.length === 1) return `create a ${noun}`;
   return `edit this ${noun}`;

@@ -528,6 +528,26 @@ fixture_ingest() {
     --classification "$classification"
 }
 
+# fixture_induce RUN_ID [stub|cloud]: propose concept kinds from the copy's
+# concepts (`induce-kinds`), which the chat stub answers with canned kinds whose
+# names carry the run ID. The e2e overlay lowers the induction threshold.
+fixture_induce() {
+  local run_id="$1" mode="${2:-stub}"
+  local args=(exec -T)
+  if [ "$mode" = "stub" ]; then
+    args+=(
+      -e OPENCG__PROVIDERS__CHAT__ADAPTER=ollama
+      -e OPENCG__PROVIDERS__CHAT__BASE_URL=http://smoke-chat:11434
+      -e OPENCG__PROVIDERS__CHAT__PROVIDER=ollama
+      -e OPENCG__PROVIDERS__CHAT__MODEL=smoke-chat
+      -e OPENCG__PROVIDERS__CHAT__API_KEY=
+    )
+  fi
+  "${COMPOSE[@]}" "${args[@]}" ingestion \
+    uv run --package opencg-ingestion \
+    python -m opencg_ingestion.cli induce-kinds --source "$(fixture_prefix "$run_id")"
+}
+
 # fixture_new RUN_ID, fixture_put RUN_ID NAME CONTENT, fixture_commit RUN_ID:
 # build a small fixture repository file by file (the document-link fixtures).
 fixture_new() {

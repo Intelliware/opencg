@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({ listKinds: vi.fn(), listConceptsByKind: vi.fn() }));
 vi.mock("@/lib/api", () => api);
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 vi.mock("@/lib/concept-panel", () => ({
   ConceptPanelProvider: ({ children }: { children: React.ReactNode }) => children,
   useConceptPanel: () => ({}),

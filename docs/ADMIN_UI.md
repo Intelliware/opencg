@@ -6,7 +6,7 @@ This page explains how to find your way around openCG's admin UI, the web app at
 
 Every page has the same frame, so you always know where to look:
 
-- **The sidebar** on the left lists the nine pages in four groups: Overview, then Explore (Graph, Vectors, Entities), then Operate (Queries, Ingestion, Connect), then Test (Chat, Agent). The current page is highlighted.
+- **The sidebar** on the left lists the ten pages in four groups: Overview, then Explore (Graph, Ontology, Vectors, Entities), then Operate (Queries, Ingestion, Connect), then Test (Chat, Agent). The current page is highlighted.
 - **"Search or jump to…"** at the top of the sidebar opens the [command palette](#the-command-palette).
 - **The user menu** at the bottom of the sidebar shows who you are, and holds the theme, keyboard shortcuts, the help page and Sign out.
 - **The page header** gives each page its title and a one-line description. Detail pages add a breadcrumb back to their list.
@@ -19,6 +19,7 @@ On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow ra
 |---|---|
 | Overview (`/`) | See recent queries, entity and candidate-edge counts, connectors and the top sources at a glance |
 | Graph (`/graph`) | Explore an interactive map of the knowledge graph, search concepts, review candidate edges and edit the relationship vocabulary |
+| Ontology (`/ontology`) | Browse the vocabulary by kind, review the kinds the model proposed, and open a concept to read and edit its kind, definition, relationships and links, and to see where each came from |
 | Vectors (`/vectors`) | Search the catalogue by meaning, and see each hit's score, source and snippet |
 | Entities (`/entities`) | Browse and filter entities, open one for its detail and lineage, or tombstone it |
 | Queries (`/queries`) | Read the audit log of recent retrievals: tokens, cost, the principal, latency and the assembled context |
@@ -43,6 +44,58 @@ The panel shows, for the concept:
 Click a concept's name inside a relationship to show that concept in the panel; on the map, the map moves to it as well. The arrow at the top left goes back, up to ten concepts. Admins get Promote, Demote, Edit and Tombstone at the bottom of the panel, and "Merge into…" in its menu, which merges concepts you pick by name into this one. From the Concepts tab, "Open in map" shows the concept on the map.
 
 The panel is part of the page's address, as `concept=<id>`, so you can share a link that opens it. Press Esc, the close button or your browser's Back button to close it; focus returns to what you clicked. A concept you can't see, because it doesn't exist or its documents are hidden from you, shows "Concept not available" and nothing else.
+## The ontology
+
+The knowledge graph holds concepts: the terms your documents talk about. The ontology page groups them by **kind**, the sort of thing each one is, such as "Payment rail" or "Regulatory control". Kinds nest, so "Wire" can sit under "Payment rail". Use the page to browse the vocabulary, check what the model proposed, and correct it. It reads the same graph as the Graph page, but as lists and pages rather than a map.
+
+### Browsing
+
+1. Open **Ontology** in the sidebar, or press `G` then `K`.
+2. Pick a kind in the tree on the left. Its concepts appear on the right, with their aliases and whether each is confirmed or a candidate. Kinds with narrower kinds have an arrow to open them.
+3. Type in the search box (or press `/`) to find concepts by name across every kind. The results are grouped under their kinds, and "Unkinded" comes last.
+
+On a phone, the tree is behind the "Kind" button at the top of the list. The address holds your choices, so you can share a link to any view.
+
+Click a concept's name to see it in the panel on the right without leaving the list; press `Esc` to close it. "Open full page" in the panel takes you to the concept's own page.
+
+### A concept's page
+
+A concept's page shows, in order:
+
+- its definition, aliases and kind, with the kinds above it in the breadcrumb;
+- broader and narrower concepts, and its other relationships, grouped by type;
+- its links to documents, code files and web addresses;
+- its lineage: where it came from, newest first, with the document, the model or the person behind each step.
+
+Use **Assign kind** to set or clear its kind, **Edit** to change its definition and aliases, and the menu beside them to promote, demote or tombstone it. **Add link** links the concept to a document it came from, to another document by its ID, or to a web address. Each link has Promote, Reject, Edit and Remove actions, and "Where this came from" loads that link's own lineage.
+
+Each relationship has a small menu. It can promote, demote or remove the relationship, change its type, or make the other concept broader or narrower by re-typing the relationship as `broader`. The page doesn't create a relationship from nothing: a relationship needs the evidence an extraction found, so a new one comes from re-extraction or an import.
+
+### Reviewing kinds
+
+**Kinds** (the "Review kinds" button on the Ontology page) lists the kinds the model proposed, candidates first, with a definition, up to three example concepts and any proposed aliases. For each candidate you can:
+
+- **Confirm** it. Its proposed aliases stay candidates until you review them.
+- **Reject** it, after a confirmation.
+- **Rename** it, or **edit its definition**. A rename keeps the old name as an alias.
+- **Change parent**, or pick "No parent" to make it a top-level kind.
+- **Merge into…** another kind. Every concept of this kind moves to the target, this kind is removed, and its names become aliases of the target.
+
+A kind's own page adds its narrower kinds, its concepts and its lineage. Each proposed alias there has Promote and Reject, and Reject tells the model not to propose that alias for the kind again.
+
+### Who sees what
+
+What you see depends on which documents you may read. The pages show exactly what the graph returned for you and say nothing about what it left out:
+
+- A concept or kind you can't see looks the same as one that doesn't exist: the page says it can't be found.
+- A concept whose kind you can't see shows "No kind", and a kind whose parent you can't see sits at the top level.
+- Lists have no totals, so a total can't hint at hidden rows. Empty lists say "to show", as in "No kinds to show".
+- When the access policy service is down, the page says so instead of showing partial data.
+
+When you write text, remember who reads it. A definition or alias you write on a concept is shown to everyone who can see that concept. A kind name you write is shown to everyone who can read the graph, even readers who can't see the documents the kind was induced from. Each dialog says so beside the field.
+
+Everyone sees the edit buttons. If your role can't make a change, the admin UI tells you which action was refused and leaves the page as it was.
+
 ## Asking a question in Chat
 
 The Chat page shows how openCG builds an answer, so you can check where it came from. It is the first page in the Test group of the sidebar, before [Agent](#running-an-agent). Open it at `/chat`, with `G` then `T`, or with "Ask a question" in the palette; the old address `/sandbox` redirects here. Type a question and press **Ask** (or `Ctrl+Enter`). A chat model reads your question, calls the same retrieval tools an AI tool can call, and answers with citations such as `F1`. It sees only what your account may read.
@@ -138,13 +191,15 @@ The command palette is a search box for everything the admin UI can do. Open it 
 
 It holds these commands:
 
-- **Go to** each page, including Help and status.
+- **Go to** each page, including Ontology and Help and status.
+- **Review candidate kinds:** opens the Kinds page on its candidates.
+- **Page actions**, offered only on the page they belong to: on a concept page, Assign kind, Edit definition, Add link and Open this concept in the map; on a kind page, Confirm kind, Rename kind, Change parent and Merge kind into…. Each opens the dialog the page's buttons open.
 - **Start a git ingestion run:** opens the Ingestion page with the repository URL field focused.
 - **Switch to light, dark or system theme.**
 - **Collapse or expand sidebar**, and **Keyboard shortcuts.**
 - **Sign out**, when you're signed in.
 
-Whatever you type is also offered to two pages: "Search vectors for …" runs that vector search, and "Find concept …" searches the graph's concepts. The palette sends nothing over the network until you run a command, so it opens instantly.
+Whatever you type is also offered to three pages: "Search vectors for …" runs that vector search, "Find in ontology …" searches the ontology by kind, and "Find concept …" searches the graph's concepts. The palette sends nothing over the network until you run a command, so it opens instantly.
 
 ## Keyboard shortcuts
 
@@ -173,7 +228,7 @@ How they behave:
 
 - **Sequences:** for the "Go to" shortcuts, press `G`, let go, then press the second key within one second.
 - **Fields are safe:** single-key shortcuts never fire while you're typing in a field, so typing "ge" in a search box stays text. `⌘K`, `Ctrl+K` and `Esc` work everywhere.
-- **The page search:** `/` works on pages with a search field: Vectors, the graph's map and its Concepts tab. Elsewhere the key does what your browser normally does with it.
+- **The page search:** `/` works on pages with a search field: Vectors, Ontology, Kinds, the graph's map and its Concepts tab. Elsewhere the key does what your browser normally does with it.
 - **Turning them off:** if you use speech input or your screen reader's own single-key commands, switch off "Single-key shortcuts" in the shortcuts dialog. This browser remembers the setting, and `⌘K`, `Ctrl+K` and `Esc` keep working.
 
 ## Themes

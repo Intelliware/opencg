@@ -13,6 +13,7 @@ vi.mock("@/lib/concept-panel", () => ({
   useConceptPanel: () => ({}),
 }));
 vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: () => {}, push: () => {} }),
   notFound: () => {
     throw new Error("NEXT_NOT_FOUND");
   },
@@ -47,6 +48,9 @@ describe("/ontology/kinds/[id]", () => {
     ]);
     expect(screen.getByRole("link", { name: /Wire/ })).toHaveAttribute("href", "/ontology/kinds/wire");
     expect(screen.getByText("No concepts to show for this kind")).toBeInTheDocument();
+    // A confirmed kind has no Confirm or Reject, and every kind has the menu.
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    expect(screen.getByRole("button", { name: "More actions for Payment rail" })).toBeInTheDocument();
   });
 
   it("makes a kind whose parent is hidden a top-level one", async () => {

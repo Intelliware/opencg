@@ -12,7 +12,7 @@ import {
   TEST_AUTH_MODE,
   USERS,
 } from "./env";
-import { fixture } from "./fixture-cli";
+import { fixture, lit, sql } from "./fixture-cli";
 import { signInThroughIdp } from "./idp";
 
 async function waitFor(url: string, timeoutMs = 180_000): Promise<void> {
@@ -50,16 +50,35 @@ async function saveSignedInState(user: keyof typeof USERS, file: string): Promis
   }
 }
 
+/**
+ * Proposes kinds for a copy (the chat stub answers with canned kinds whose names
+ * carry the run ID), then prints and checks them: the ontology specs find their
+ * kinds by that ID. Names end with the run ID, so the legal copy's kinds don't
+ * match the public run's.
+ */
+function induceKinds(id: string): void {
+  fixture("induce", id);
+  const names = sql(
+    `SELECT l.value FROM opencg.kind_label l WHERE l.field = 'name' AND l.state <> 'rejected' AND l.value LIKE ${lit(`% ${id}`)} ORDER BY l.value`,
+  ).map((row) => row[0]);
+  console.log(`[e2e] kinds for ${id}: ${names.length ? names.join("; ") : "(none)"}`);
+  if (names.length < 3) throw new Error(`kind induction for ${id} produced ${names.length} kinds, expected 3`);
+}
+
 export default async function globalSetup() {
   const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
   const runId = `e2e-${stamp}-${process.pid}`;
   const uiRunId = `${runId}-ui`;
   // A confidential:legal copy for the graph entitlement checks (oidc mode only).
   const legalRunId = `${runId}-legal`;
+  // The copy ontology.spec.ts edits, so its edits never touch the relationships
+  // and concepts graph.spec.ts promotes and rejects.
+  const ontologyRunId = `${runId}-onto`;
 
   const teardown = async () => {
     fixture("remove", runId);
     fixture("remove", uiRunId);
+    fixture("remove", ontologyRunId);
     if (TEST_AUTH_MODE === "oidc") fixture("remove", legalRunId);
     if (process.env.E2E_KEEP_OVERLAY !== "1") fixture("restore");
   };
@@ -87,9 +106,17 @@ export default async function globalSetup() {
     if (!/Ingested \d+ files \/ [1-9]\d* chunks/.test(summary)) {
       throw new Error(`fixture ingest produced no chunks:\n${summary}`);
     }
+    induceKinds(runId);
     // A second copy for ingestion.spec.ts to ingest through the UI, so that run
     // never touches the entities the other specs assert on.
     fixture("create", uiRunId);
+
+    fixture("create", ontologyRunId);
+    const onto = fixture("ingest", ontologyRunId);
+    if (!/Ingested \d+ files \/ [1-9]\d* chunks/.test(onto)) {
+      throw new Error(`ontology fixture ingest produced no chunks:\n${onto}`);
+    }
+    induceKinds(ontologyRunId);
 
     if (TEST_AUTH_MODE === "oidc") {
       fixture("create", legalRunId);
@@ -97,6 +124,7 @@ export default async function globalSetup() {
       if (!/Ingested \d+ files \/ [1-9]\d* chunks/.test(legal)) {
         throw new Error(`confidential:legal fixture ingest produced no chunks:\n${legal}`);
       }
+      induceKinds(legalRunId);
       process.env.E2E_LEGAL_RUN_ID = legalRunId;
     }
   } catch (error) {
@@ -113,6 +141,7 @@ export default async function globalSetup() {
 
   process.env.E2E_RUN_ID = runId;
   process.env.E2E_UI_RUN_ID = uiRunId;
+  process.env.E2E_ONTOLOGY_RUN_ID = ontologyRunId;
 
   return teardown;
 }

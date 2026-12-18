@@ -19,6 +19,7 @@ vi.mock("@/lib/concept-panel", () => ({
   useConceptPanel: () => ({}),
 }));
 vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: () => {}, push: () => {} }),
   notFound: () => {
     throw new Error("NEXT_NOT_FOUND");
   },
@@ -66,6 +67,10 @@ describe("/ontology/concepts/[id]", () => {
     expect(screen.getByText("Real-time payment")).toBeInTheDocument();
     expect(screen.getByText("Interac network")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open in map" })).toHaveAttribute("href", "/graph?tab=map&focus=c1");
+    // The editing actions show for every role (design D10): a reader learns from the 403.
+    for (const name of ["Assign kind", "Edit", "More actions for Interac e-Transfer", "Actions for the relationship with Real-time payment"]) {
+      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    }
   });
 
   it("reads a partial view: a hidden kind reads as unkinded, with no breadcrumb beyond Ontology", async () => {

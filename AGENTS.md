@@ -150,7 +150,7 @@ make up-obs && make smoke-obs                               # OPTIONAL: Promethe
 open http://localhost:3000                                   # admin UI
 ```
 
-Admin UI pages: `/` (overview), `/graph`, `/vectors`, `/entities`, `/queries`, `/ingestion`, `/chat` (ask a question), `/agent` (run an agent), `/help` (help and status). How to use them is in `docs/ADMIN_UI.md`.
+Admin UI pages: `/` (overview), `/graph`, `/ontology` (kinds and concepts), `/vectors`, `/entities`, `/queries`, `/ingestion`, `/chat` (ask a question), `/agent` (run an agent), `/help` (help and status). How to use them is in `docs/ADMIN_UI.md`.
 
 ## Common gotchas (learned the hard way)
 

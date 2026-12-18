@@ -21,6 +21,16 @@ describe("ConceptRelations", () => {
     expect(screen.getByText("Candidate")).toBeInTheDocument();
   });
 
+  it("puts the page's row menu beside each neighbour", () => {
+    render(
+      <ConceptRelations
+        groups={[{ type: "depends_on", items: [{ edgeId: "e1", state: "confirmed", peer: peer("a") }] }]}
+        renderMenu={(item) => <button type="button">Menu for {item.edgeId}</button>}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Menu for e1" })).toBeInTheDocument();
+  });
+
   it("says nothing to show when empty", () => {
     render(<ConceptRelations groups={[]} />);
     expect(screen.getByText("No related concepts to show")).toBeInTheDocument();

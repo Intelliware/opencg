@@ -21,7 +21,7 @@ describe("graphAction", () => {
     ["PATCH", ["links", "l1"], "edit this link"],
     ["POST", ["links", "l1", "promote"], "confirm this link"],
     ["POST", ["links", "l1", "demote"], "demote this link"],
-    ["DELETE", ["links", "l1"], "tombstone this link"],
+    ["DELETE", ["links", "l1"], "remove this link"],
     ["POST", ["link-vocab"], "create a link type"],
     ["PATCH", ["edges", "e1"], "edit this relationship"],
     ["DELETE", ["edges", "e1"], "tombstone this relationship"],

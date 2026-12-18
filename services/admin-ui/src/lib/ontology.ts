@@ -2,7 +2,7 @@
 // grouping and lineage grouping. They work only on rows the API returned, so
 // nothing here can reveal a hidden kind, concept or lineage row.
 
-import type { ConceptKind, ConceptListItem, EdgeState, KindOrigin, LineageInput, LineageRow, Neighbour } from "@opencg/shared";
+import type { ConceptKind, ConceptListItem, EdgeState, KindOrigin, LineageInput, LineageRow, Neighbour, RelationshipEdge } from "@opencg/shared";
 
 /** Kinds that can be shown: tombstoned ones aren't listed. */
 function listed(kinds: readonly ConceptKind[]): ConceptKind[] {
@@ -229,6 +229,8 @@ export interface HierarchyItem {
   edgeId: string;
   state: EdgeState;
   peer: ConceptListItem;
+  /** The relationship itself, for the row menu (re-type, flip). Absent in fixtures. */
+  edge?: RelationshipEdge;
 }
 
 export interface RelatedGroup {
@@ -252,7 +254,7 @@ export function splitNeighbours(conceptId: string, neighbours: readonly Neighbou
   const groups = new Map<string, HierarchyItem[]>();
   for (const n of neighbours) {
     if (n.edge.state === "tombstoned") continue;
-    const item: HierarchyItem = { edgeId: n.edge.edge_id, state: n.edge.state, peer: n.peer };
+    const item: HierarchyItem = { edgeId: n.edge.edge_id, state: n.edge.state, peer: n.peer, edge: n.edge };
     const outgoing = n.edge.from_concept_id === conceptId;
     const type = n.edge.type;
     if ((type === "broader" && outgoing) || (type === "narrower" && !outgoing)) out.broader.push(item);

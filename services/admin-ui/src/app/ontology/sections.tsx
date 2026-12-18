@@ -1,10 +1,11 @@
-import type { ConceptLink, LineageTargetKind } from "@opencg/shared";
+import type { LineageTargetKind } from "@opencg/shared";
 
-import { ConceptLinkRow } from "@/components/ConceptLinkRow";
+import type { ShortlistEntity } from "@/components/EntityTargetPicker";
 import { LineageTrail } from "@/components/LineageTrail";
 import { PolicyUnavailable } from "@/components/PolicyUnavailable";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getConceptLinks, getEntity, getLineage } from "@/lib/api";
+import { getConceptLinks, getEntity, getLineage, listLinkVocab } from "@/lib/api";
+import { ConceptLinks } from "./LinkActions";
 
 // Server components that read their own data, so a page can put the slow one
 // (lineage) in a Suspense of its own and keep the rest of the page still.
@@ -25,38 +26,31 @@ export async function LineageSection({ targetKind, id }: { targetKind: LineageTa
   return <LineageTrail rows={read.status === "ok" ? read.data.items : []} />;
 }
 
-/** A concept's links grouped by link type, each target resolved to its document. */
+/** A concept's links, each target resolved to its document, with the editing actions. */
 export async function LinksSection({ id }: { id: string }) {
-  const read = await getConceptLinks(id);
+  const [read, vocab, lineage] = await Promise.all([getConceptLinks(id), listLinkVocab(), getLineage("concept", id)]);
   if (read.status === "policy_unavailable") return <PolicyUnavailable />;
   const links = read.status === "ok" ? read.data.items : [];
-  if (!links.length) return <p className="text-sm text-fg-muted">No links to show</p>;
-  const entities = new Map(
-    await Promise.all(
-      [...new Set(links.map((l) => l.entity_id).filter((e): e is string => Boolean(e)))].map(
-        async (entityId) => [entityId, await getEntity(entityId)] as const,
-      ),
-    ),
-  );
-  const byType = new Map<string, ConceptLink[]>();
-  for (const link of links) byType.set(link.link_type, [...(byType.get(link.link_type) ?? []), link]);
+  const entityIds = [...new Set(links.map((l) => l.entity_id).filter((e): e is string => Boolean(e)))];
+  const resolved = await Promise.all(entityIds.map(async (entityId) => [entityId, await getEntity(entityId)] as const));
+  const targets: Record<string, { title?: string | null; source_uri?: string | null }> = {};
+  for (const [entityId, entity] of resolved) if (entity) targets[entityId] = { title: entity.title, source_uri: entity.source_uri };
+  // The documents this concept came from: entitled to this caller by construction.
+  const shortlist = new Map<string, ShortlistEntity>();
+  for (const row of lineage.status === "ok" ? lineage.data.items : []) {
+    for (const input of row.inputs) {
+      if (input.entity_id && !shortlist.has(input.entity_id)) {
+        shortlist.set(input.entity_id, { entity_id: input.entity_id, title: input.title, source_uri: input.source_uri });
+      }
+    }
+  }
   return (
-    <div className="space-y-3">
-      {[...byType.entries()].map(([type, group]) => (
-        <div key={type}>
-          <h3 className="mb-1 text-sm font-medium">{type}</h3>
-          <ul className="divide-y rounded-md border">
-            {group.map((link) => {
-              const entity = link.entity_id ? entities.get(link.entity_id) : null;
-              return (
-                <li key={link.link_id}>
-                  <ConceptLinkRow link={link} target={entity ? { title: entity.title, source_uri: entity.source_uri } : undefined} />
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
-    </div>
+    <ConceptLinks
+      conceptId={id}
+      links={links}
+      targets={targets}
+      linkTypes={vocab.status === "ok" ? vocab.data.items : []}
+      shortlist={[...shortlist.values()]}
+    />
   );
 }

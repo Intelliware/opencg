@@ -5,9 +5,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache, Suspense } from "react";
 
-import { ConceptHierarchy } from "@/components/ConceptHierarchy";
 import { ConceptOverview } from "@/components/ConceptOverview";
-import { ConceptRelations } from "@/components/ConceptRelations";
 import { PageHeader } from "@/components/PageHeader";
 import { PolicyUnavailable } from "@/components/PolicyUnavailable";
 import { Button } from "@/components/ui/button";
@@ -18,6 +16,7 @@ import { ConceptPanelProvider } from "@/lib/concept-panel";
 import { kindTrail, splitNeighbours, stateLabel } from "@/lib/ontology";
 import { PolicyUnavailableError } from "@/lib/policy";
 import { PAGES } from "@/lib/pages";
+import { ConceptActions, RelationshipSections } from "../../ConceptActions";
 import { OntologyConceptPanel } from "../../OntologyConceptPanel";
 import { LineageSection, LineageSkeleton, LinksSection } from "../../sections";
 
@@ -47,11 +46,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: loaded.status === "ok" ? loaded.concept.name : PAGES.ontology.title };
 }
 
-async function hasBroaderType(): Promise<boolean> {
+/** The relationship vocabulary's active type names, or none while the policy is unavailable. */
+async function relationshipTypes(): Promise<string[]> {
   try {
-    return (await listGraphVocabulary()).some((type) => type.name === "broader");
+    return (await listGraphVocabulary()).filter((type) => !type.deprecated_at).map((type) => type.name);
   } catch (error) {
-    if (error instanceof PolicyUnavailableError) return false;
+    if (error instanceof PolicyUnavailableError) return [];
     throw error;
   }
 }
@@ -68,7 +68,7 @@ export default async function ConceptPage({ params }: Props) {
     );
   }
   const { concept } = loaded;
-  const [kindsRead, broaderType] = await Promise.all([listKinds(), hasBroaderType()]);
+  const [kindsRead, types] = await Promise.all([listKinds(), relationshipTypes()]);
   const kinds: ConceptKind[] = kindsRead.status === "ok" ? kindsRead.data.items : [];
   // A concept whose kind is hidden reads as unkinded (design D10).
   const trail = kindTrail(kinds, concept.kind_id);
@@ -91,15 +91,24 @@ export default async function ConceptPage({ params }: Props) {
           { label: concept.name },
         ]}
         actions={
-          <Button asChild variant="outline" size="sm">
-            <Link href={`/graph?tab=map&focus=${encodeURIComponent(concept.concept_id)}`}>Open in map</Link>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <ConceptActions concept={concept} kinds={kinds} />
+            <Button asChild variant="outline" size="sm">
+              <Link href={`/graph?tab=map&focus=${encodeURIComponent(concept.concept_id)}`}>Open in map</Link>
+            </Button>
+          </div>
         }
       />
       <div className="space-y-4">
         <ConceptOverview description={concept.description} aliases={concept.aliases} trail={trail} />
-        <ConceptHierarchy broader={split.broader} narrower={split.narrower} hasBroaderType={broaderType} />
-        <ConceptRelations groups={split.related} />
+        <RelationshipSections
+          conceptId={concept.concept_id}
+          broader={split.broader}
+          narrower={split.narrower}
+          related={split.related}
+          hasBroaderType={types.includes("broader")}
+          types={types}
+        />
         <section aria-labelledby="concept-links" className="rounded-lg border p-4">
           <h2 id="concept-links" className="mb-2 text-base font-semibold">
             Links

@@ -4,7 +4,6 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache, Suspense } from "react";
 
-import { CandidateAliasRow } from "@/components/CandidateAliasRow";
 import { KindBadge } from "@/components/KindBadge";
 import { OntologyConceptRow } from "@/components/OntologyConceptRow";
 import { PageHeader } from "@/components/PageHeader";
@@ -16,6 +15,7 @@ import { ConceptPanelProvider } from "@/lib/concept-panel";
 import { kindTrail, originLabel, stateLabel } from "@/lib/ontology";
 import { PAGES } from "@/lib/pages";
 import { OntologyConceptPanel } from "../../OntologyConceptPanel";
+import { KindCandidateAliases, KindPageActions } from "../../KindActions";
 import { LineageSection, LineageSkeleton } from "../../sections";
 
 export const dynamic = "force-dynamic";
@@ -96,6 +96,7 @@ export default async function KindPage({ params, searchParams }: Props) {
           ...trail.slice(0, -1).map((k) => ({ label: k.name, href: `/ontology?kind=${encodeURIComponent(k.kind_id)}` })),
           { label: kind.name },
         ]}
+        actions={<KindPageActions kind={kind} kinds={kinds} />}
       />
       <div className="space-y-4">
         <Section id="kind-definition" title="Definition">
@@ -107,13 +108,7 @@ export default async function KindPage({ params, searchParams }: Props) {
         </Section>
         {candidateAliases ? (
           <Section id="kind-candidate-aliases" title="Candidate aliases">
-            {candidateAliases.length ? (
-              <div className="divide-y">
-                {candidateAliases.map((alias) => <CandidateAliasRow key={alias.label_id} alias={alias} />)}
-              </div>
-            ) : (
-              <p className="text-sm text-fg-muted">No candidate aliases to show</p>
-            )}
+            <KindCandidateAliases kind={kind} aliases={candidateAliases} />
           </Section>
         ) : null}
         <Section id="kind-narrower" title="Narrower kinds">

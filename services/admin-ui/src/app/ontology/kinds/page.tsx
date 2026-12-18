@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { KindReviewRow } from "@/components/KindReviewRow";
 import { PageHeader } from "@/components/PageHeader";
 import { PolicyUnavailable } from "@/components/PolicyUnavailable";
 import { Button } from "@/components/ui/button";
@@ -10,6 +9,7 @@ import { listConceptsByKind, listKinds } from "@/lib/api";
 import { ConceptPanelProvider } from "@/lib/concept-panel";
 import { PAGES } from "@/lib/pages";
 import { cn } from "@/lib/utils";
+import { KindReviewList } from "../KindActions";
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +39,9 @@ export default async function KindsPage({ searchParams }: { searchParams: Promis
       </>
     );
   }
+  // The parent picker and the merge target need every visible kind, whatever tab is open.
+  const everyRead = tab.state === "confirmed,candidate" ? read : await listKinds("confirmed,candidate");
+  const allKinds = everyRead.status === "ok" ? everyRead.data.items : [];
   const kinds = (read.status === "ok" ? read.data.items : [])
     .filter((kind) => !needle || kind.name.toLowerCase().includes(needle))
     .slice(0, MAX_KINDS);
@@ -70,13 +73,7 @@ export default async function KindsPage({ searchParams }: { searchParams: Promis
         ))}
       </nav>
       {kinds.length ? (
-        <ul className="space-y-3">
-          {kinds.map((kind, index) => (
-            <li key={kind.kind_id}>
-              <KindReviewRow kind={kind} examples={examples[index]} />
-            </li>
-          ))}
-        </ul>
+        <KindReviewList kinds={kinds} allKinds={allKinds} examples={examples} />
       ) : (
         <p className="text-sm text-fg-muted">No kinds to show</p>
       )}
