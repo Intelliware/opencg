@@ -1,7 +1,10 @@
 import { AlertTriangle, type LucideIcon } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { TITLE_CLASS } from "@/components/PageHeader";
+import { RetryButton } from "@/components/RetryButton";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 export interface ErrorStateProps {
@@ -19,10 +22,12 @@ export interface ErrorStateProps {
   /** The way out: Retry, and links that stay inside the admin UI. */
   children?: ReactNode;
   /**
-   * `page` replaces the page, so its title is the `h1`. The overview's card
-   * variant arrives with `redesign-admin-overview`.
+   * `page` replaces the page, so its title is the `h1`. `card` fills one
+   * overview card after its own read failed: an `h3` under the card's `h2`,
+   * Retry and a link to service status built in, and no reference ID (the
+   * failure was caught and named, so no log line would match one).
    */
-  variant?: "page";
+  variant?: "page" | "card";
   className?: string;
 }
 
@@ -34,8 +39,28 @@ export function ErrorState({
   icon: Icon = AlertTriangle,
   tone = "danger",
   children,
+  variant = "page",
   className,
 }: ErrorStateProps) {
+  if (variant === "card") {
+    return (
+      <div className={cn("flex h-full min-w-0 flex-col justify-center gap-2", className)}>
+        <div className="flex items-start gap-2">
+          <Icon className="mt-0.5 h-4 w-4 shrink-0 text-danger-fg" aria-hidden />
+          <div className="min-w-0 space-y-0.5">
+            <h3 className="text-sm font-medium">{title}</h3>
+            {description ? <div className="text-xs text-fg-muted">{description}</div> : null}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <RetryButton size="sm" className="relative z-10" />
+          <Button variant="outline" size="sm" asChild className="relative z-10">
+            <Link href="/help">Check service status</Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={cn("flex max-w-xl flex-col items-start gap-4 py-8", className)}>
       <span

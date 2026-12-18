@@ -202,7 +202,7 @@ There is no data or API change, and no setting. The overview renders the new lay
 
 ## Open Questions
 
-1. **The per-source read's shape.** This depends on `fix-entitled-list-paging`'s design: a dedicated aggregate read, or honest totals only (D6's fallback). Settle it when that proposal is approved, and record the endpoint here before implementation.
+1. **The per-source read's shape.** Settled: `fix-entitled-list-paging` (archived 2026-12-13, merged to `development`) shipped a dedicated aggregate read, `GET /entities/sources`, returning `{items: [{source, count}], total}` sorted by count then source, visible rows only (that change's D5; `admin_routes.list_entity_sources`; wire types `EntitySourceCountsResponse` and `EntitySourceCount`). D6's per-source fallback does not apply: the overview reads that one endpoint. `src/lib/api.ts` already has `listEntitySources()` and `topSources()` over it; the overview's own status-reporting read (D4) calls the same path.
 2. **Who owns the overview's spec wording.** Proposed: `fix-entitled-list-paging` modifies only the catalogue and entitlement requirements, and this change alone modifies "Overview dashboard at /". If the owner prefers otherwise, the second change to archive restates the requirement after both.
 3. **The query window and cap.** Seven days for the card, 14 for the chart, and 200 rows read. The owner may prefer other values; they're constants.
 4. **Group sources by repository?** Today almost every entity has source `git`, so Entities by source may show one bar. Grouping by repository would be more useful but needs another aggregate in the pipeline. Proposed: ship by source, and add a roadmap item if the walkthrough finds it unhelpful.

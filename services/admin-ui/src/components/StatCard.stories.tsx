@@ -11,7 +11,7 @@ export default meta;
 type Story = StoryObj<typeof StatCard>;
 
 export const Default: Story = {
-  args: { label: "Entities", value: 4231 },
+  args: { label: "Entities", value: "4,231", href: "/entities", caption: "Documents and their chunks" },
 };
 
 export const WithDelta: Story = {
@@ -39,6 +39,20 @@ export const WithSpark: Story = {
   },
 };
 
+/** A count that hit the overview's read cap: a lower bound, never an exact 200. */
+export const Capped: Story = {
+  args: {
+    label: "Queries, last 7 days",
+    value: "200+",
+    href: "/queries",
+    caption: "More than the overview reads; see Queries",
+  },
+};
+
+export const Loading: Story = {
+  args: { label: "Entities", value: 0, href: "/entities", loading: true },
+};
+
 export const ErrorState: Story = {
-  args: { label: "Connectors", value: 0, error: "unreachable" },
+  args: { label: "Connectors", value: 0, href: "/ingestion", error: "Ingestion didn't answer." },
 };
