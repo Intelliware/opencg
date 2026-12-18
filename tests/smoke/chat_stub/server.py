@@ -96,14 +96,16 @@ def build_induction(user_text: str) -> str:
 
 def is_induction_request(messages: list[dict]) -> bool:
     return any(
-        m.get("role") == "system" and "You design a small domain ontology" in (m.get("content") or "")
+        m.get("role") == "system"
+        and "You design a small domain ontology" in (m.get("content") or "")
         for m in messages
     )
 
 
 def is_classification_request(messages: list[dict]) -> bool:
     return any(
-        m.get("role") == "system" and "You assign each numbered concept to ONE kind" in (m.get("content") or "")
+        m.get("role") == "system"
+        and "You assign each numbered concept to ONE kind" in (m.get("content") or "")
         for m in messages
     )
 
