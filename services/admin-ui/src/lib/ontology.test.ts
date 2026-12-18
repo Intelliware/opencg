@@ -1,7 +1,7 @@
-import type { ConceptKind, ConceptListItem, LineageRow } from "@opencg/shared";
+import type { ConceptKind, ConceptListItem, LineageRow, Neighbour } from "@opencg/shared";
 import { describe, expect, it } from "vitest";
 
-import { flattenKindTree, groupConceptsByKind, groupLineage, kindAndDescendants, kindTrail, kindTree } from "./ontology";
+import { flattenKindTree, splitNeighbours, stateLabel, originLabel, groupConceptsByKind, groupLineage, kindAndDescendants, kindTrail, kindTree } from "./ontology";
 
 function kind(id: string, parent: string | null = null, extra: Partial<ConceptKind> = {}): ConceptKind {
   return {
@@ -146,5 +146,42 @@ describe("groupLineage", () => {
 
   it("returns nothing for nothing", () => {
     expect(groupLineage([])).toEqual([]);
+  });
+});
+
+describe("splitNeighbours", () => {
+  const edge = (id: string, type: string, from: string, to: string, state: "confirmed" | "candidate" | "tombstoned" = "confirmed") => ({
+    edge_id: id, tenant: "default", type, from_concept_id: from, to_concept_id: to, state, confidence: 1,
+    created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z",
+  });
+  const n = (e: ReturnType<typeof edge>, peer: string): Neighbour => ({ edge: e, peer: concept(peer, null), evidence_entity_ids: [] });
+
+  it("reads an outgoing broader edge as broader and an incoming one as narrower", () => {
+    const split = splitNeighbours("me", [
+      n(edge("e1", "broader", "me", "up"), "up"),
+      n(edge("e2", "broader", "down", "me"), "down"),
+      n(edge("e3", "narrower", "me", "down2"), "down2"),
+      n(edge("e4", "narrower", "up2", "me"), "up2"),
+    ]);
+    expect(split.broader.map((i) => i.peer.concept_id)).toEqual(["up", "up2"]);
+    expect(split.narrower.map((i) => i.peer.concept_id)).toEqual(["down", "down2"]);
+    expect(split.related).toEqual([]);
+  });
+
+  it("groups other neighbours by type and drops tombstoned edges", () => {
+    const split = splitNeighbours("me", [
+      n(edge("e1", "related_to", "me", "x"), "x"),
+      n(edge("e2", "depends_on", "me", "y"), "y"),
+      n(edge("e3", "related_to", "z", "me", "candidate"), "z"),
+      n(edge("e4", "related_to", "me", "gone", "tombstoned"), "gone"),
+    ]);
+    expect(split.related.map((g) => [g.type, g.items.length])).toEqual([["depends_on", 1], ["related_to", 2]]);
+  });
+});
+
+describe("labels", () => {
+  it("words state and origin in plain text", () => {
+    expect(stateLabel("candidate")).toBe("Candidate");
+    expect(originLabel("manual")).toBe("Written by an owner");
   });
 });

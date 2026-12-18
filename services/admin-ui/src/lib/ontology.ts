@@ -2,7 +2,7 @@
 // grouping and lineage grouping. They work only on rows the API returned, so
 // nothing here can reveal a hidden kind, concept or lineage row.
 
-import type { ConceptKind, ConceptListItem, LineageInput, LineageRow } from "@opencg/shared";
+import type { ConceptKind, ConceptListItem, EdgeState, KindOrigin, LineageInput, LineageRow, Neighbour } from "@opencg/shared";
 
 /** Kinds that can be shown: tombstoned ones aren't listed. */
 function listed(kinds: readonly ConceptKind[]): ConceptKind[] {
@@ -191,5 +191,74 @@ export function groupLineage(rows: readonly LineageRow[]): LineageItem[] {
     }
   }
   flush();
+  return out;
+}
+
+// --- Labels --------------------------------------------------------------------
+
+const STATE_LABELS: Record<EdgeState, string> = {
+  confirmed: "Confirmed",
+  candidate: "Candidate",
+  tombstoned: "Tombstoned",
+};
+
+/** State is always text; the colour is a second cue. */
+export function stateLabel(state: EdgeState): string {
+  return STATE_LABELS[state];
+}
+
+export function stateClass(state: EdgeState): string {
+  return state === "confirmed" ? "text-success-fg" : state === "candidate" ? "text-warning-fg" : "text-danger-fg";
+}
+
+const ORIGIN_LABELS: Record<KindOrigin, string> = {
+  induced: "Induced",
+  code: "Code",
+  manual: "Written by an owner",
+  imported: "Imported",
+  ossie: "Imported",
+};
+
+export function originLabel(origin: KindOrigin): string {
+  return ORIGIN_LABELS[origin];
+}
+
+// --- Neighbours ------------------------------------------------------------------
+
+export interface HierarchyItem {
+  edgeId: string;
+  state: EdgeState;
+  peer: ConceptListItem;
+}
+
+export interface RelatedGroup {
+  type: string;
+  items: HierarchyItem[];
+}
+
+export interface SplitNeighbours {
+  broader: HierarchyItem[];
+  narrower: HierarchyItem[];
+  related: RelatedGroup[];
+}
+
+/**
+ * Splits a concept's neighbours into broader, narrower and the rest. An
+ * outgoing `broader` edge (or an incoming `narrower` one) names a broader
+ * concept, and the reverse names a narrower one. Tombstoned edges are dropped.
+ */
+export function splitNeighbours(conceptId: string, neighbours: readonly Neighbour[]): SplitNeighbours {
+  const out: SplitNeighbours = { broader: [], narrower: [], related: [] };
+  const groups = new Map<string, HierarchyItem[]>();
+  for (const n of neighbours) {
+    if (n.edge.state === "tombstoned") continue;
+    const item: HierarchyItem = { edgeId: n.edge.edge_id, state: n.edge.state, peer: n.peer };
+    const outgoing = n.edge.from_concept_id === conceptId;
+    const type = n.edge.type;
+    if ((type === "broader" && outgoing) || (type === "narrower" && !outgoing)) out.broader.push(item);
+    else if ((type === "broader" && !outgoing) || (type === "narrower" && outgoing)) out.narrower.push(item);
+    else groups.set(type, [...(groups.get(type) ?? []), item]);
+  }
+  out.related = [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([type, items]) => ({ type, items }));
   return out;
 }
