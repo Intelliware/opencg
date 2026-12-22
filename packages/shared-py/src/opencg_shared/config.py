@@ -110,6 +110,30 @@ class ProviderEndpoint(BaseModel):
         return self
 
 
+_CHAT_MODEL_ID = re.compile(r"^[a-z0-9_]+$")
+IMPLICIT_CHAT_MODEL_ID = "default"
+
+
+class ChatModelEntry(ProviderEndpoint):
+    """One entry of the sandbox's chat-model catalogue (add-chat-model-selection D1, D2, D6).
+
+    An endpoint plus what the picker needs: a `label`, the `tenants` that may use it
+    (unset means every tenant), whether it is the default, and, for adapters that can't
+    report them, the model's `capabilities` (for example `[tools]`).
+    """
+
+    label: str | None = None
+    tenants: list[str] | None = None
+    default: bool = False
+    capabilities: list[str] | None = None
+
+    def offered_to(self, tenant: str) -> bool:
+        return self.tenants is None or tenant in self.tenants
+
+    def display_label(self) -> str:
+        return self.label or self.model
+
+
 class ExtractionCfg(BaseModel):
     """Knobs for the LLM-based text extractor."""
 
@@ -127,10 +151,43 @@ class ProvidersCfg(BaseModel):
     # The chat model behind intent classification (add-intent-classifier). It never
     # falls back to `chat`: turning the classifier on sends every query here.
     intent: ProviderEndpoint | None = None
+    # The answer and agent sandboxes' catalogue of chat models, by ID (add-chat-model-selection).
+    # Empty means one implicit `default` entry built from `chat`.
+    chat_models: dict[str, ChatModelEntry] = Field(default_factory=dict)
     extraction: ExtractionCfg = Field(default_factory=ExtractionCfg)
 
     @model_validator(mode="after")
+    def _chat_models_are_well_formed(self) -> ProvidersCfg:
+        for model_id in self.chat_models:
+            if not _CHAT_MODEL_ID.match(model_id):
+                raise ValueError(
+                    f"providers.chat_models.{model_id}: IDs use lowercase letters, "
+                    "digits and underscores only"
+                )
+        defaults = [(i, e) for i, e in self.chat_models.items() if e.default]
+        for n, (first_id, first) in enumerate(defaults):
+            for other_id, other in defaults[n + 1 :]:
+                overlap = first.tenants is None or other.tenants is None
+                if not overlap:
+                    overlap = bool(set(first.tenants or ()) & set(other.tenants or ()))
+                if overlap:
+                    raise ValueError(
+                        f"providers.chat_models: {first_id!r} and {other_id!r} are both "
+                        "marked default for the same tenant"
+                    )
+        return self
+
+    @model_validator(mode="after")
     def _adapters_serve_their_capability(self) -> ProvidersCfg:
+        for model_id, entry in self.chat_models.items():
+            if entry.adapter is not None and "chat" not in ADAPTER_CAPABILITIES.get(
+                entry.adapter, frozenset()
+            ):
+                serving = sorted(a for a, caps in ADAPTER_CAPABILITIES.items() if "chat" in caps)
+                raise ValueError(
+                    f"providers.chat_models.{model_id}.adapter {entry.adapter!r} can't "
+                    f"serve chat; use one of: {', '.join(serving)}"
+                )
         for capability in DEFAULT_ADAPTERS:
             endpoint: ProviderEndpoint | None = getattr(self, capability)
             if endpoint is None or endpoint.adapter is None:

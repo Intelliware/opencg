@@ -57,6 +57,7 @@ ELSEWHERE = {
     ("GET", "/ingestion/runs"): "ingestion/tests/test_server.py (proxied, per-tenant)",
     ("POST", "/audit/{audit_id}/replay"): "test_audit_routes.py, test_replay.py",
     ("POST", "/feedback"): "test_feedback.py (the rating is written for ident.tenant)",
+    ("GET", "/sandbox/models"): "test_sandbox_models.py (the list is filtered by ident.tenant)",
     ("POST", "/sandbox/chat"): "test_sandbox_route.py (every call uses ident.tenant)",
     ("POST", "/sandbox/agent"): "test_sandbox_agent_route.py (every call uses ident.tenant)",
 }

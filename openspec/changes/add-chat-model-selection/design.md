@@ -110,7 +110,7 @@ The owner decided on 2026-12-22 that `GET /sandbox/models` is readable by a call
 - **A dedicated OPA rule.** A derived `sandbox.models` action in Rego that allows when either role list matches. It makes one OPA call, but it changes a policy and its revision (and the Helm copy of it), and it puts a derived action beside the data-driven ones, for one route.
 - **A route-level check.** The handler would ask OPA itself. It bypasses the guard, so the denial would skip the access-audit row and the bounded-action metrics every other route gets.
 
-Because the guard is shared with the ingestion service, the expansion is a plain optional map on `make_guard`; ingestion passes none and behaves as before.
+The guard is shared with the ingestion service, which has no "any of" action, so it behaves as before.
 
 ## Risks / Trade-offs
 
