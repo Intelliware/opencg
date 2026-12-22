@@ -2,12 +2,12 @@
 
 ### Requirement: Sandbox model list
 
-The pipeline SHALL serve `GET /sandbox/models`, allowed to a caller holding the `sandbox.chat` action or the `sandbox.agent` action, returning the catalogue entries offered to the caller's tenant in configuration order. Each item SHALL have `id`, `label`, `provider`, `model`, `default`, `available`, `unavailable_reason`, `tools`, `thinking` and `priced`. The response MUST NOT contain any entry's `base_url` or `api_key`.
+The pipeline SHALL serve `GET /sandbox/models`, allowed to a caller holding the `sandbox.chat` action or the `sandbox.agent` action, returning the catalogue entries offered to the caller's tenant, the tenant's default first and the rest in configuration order. Each item SHALL have `id`, `label`, `provider`, `model`, `default`, `available`, `unavailable_reason`, `tools`, `thinking` and `priced`. The response MUST NOT contain any entry's `base_url` or `api_key`.
 
 #### Scenario: Two models offered
 
 - **WHEN** `bob` in tenant `default` requests the list and two entries are offered to `default`, one marked default
-- **THEN** the response lists both, in configuration order, with exactly one `default: true`
+- **THEN** the response lists both, the default first, then the other, with exactly one `default: true`
 
 #### Scenario: No secrets in the list
 

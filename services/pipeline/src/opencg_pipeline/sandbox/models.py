@@ -80,11 +80,18 @@ class Catalogue:
         return cls([CatalogueEntry(model_id, config, chat=chat, tools=True, think=think)])
 
     def for_tenant(self, tenant: str) -> list[CatalogueEntry]:
-        return [e for e in self.entries if e.config.offered_to(tenant)]
+        """The entries the tenant may use: its default first, then the rest in order (D2)."""
+        offered = [e for e in self.entries if e.config.offered_to(tenant)]
+        default = self.default_for(tenant)
+        return [default, *(e for e in offered if e is not default)] if default else []
 
     def default_for(self, tenant: str) -> CatalogueEntry | None:
-        """The entry marked default that the tenant may use, else the first it may use (D2)."""
-        offered = self.for_tenant(tenant)
+        """The entry marked default that the tenant may use, else the first it may use (D2).
+
+        "First" is catalogue order, which the loader makes deterministic: file order, then
+        entries that exist only as environment variables, sorted by ID.
+        """
+        offered = [e for e in self.entries if e.config.offered_to(tenant)]
         return next((e for e in offered if e.config.default), offered[0] if offered else None)
 
     async def close(self) -> None:
@@ -121,7 +128,7 @@ async def _read(entry: CatalogueEntry) -> None:
 
 
 def _configured(cfg: openCGConfig) -> dict[str, ChatModelEntry]:
-    """The catalogue's entries in configuration order, adapters filled in.
+    """The catalogue's entries in configuration order (file order, then env-only by ID), adapters filled in.
 
     With `providers.chat_models` empty, one `default` entry built from `providers.chat`
     (none when that is unset); whether each is usable is checked by the caller (D1).

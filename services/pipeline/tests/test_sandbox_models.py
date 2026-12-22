@@ -392,3 +392,22 @@ def test_start_event_is_valid_json_with_the_model_fields():
     ]
     first = json.loads(s.ask().text.split("\n\n")[0].split("data: ", 1)[1])
     assert {"id", "label", "provider", "model"} <= set(first)
+
+
+def test_list_puts_the_default_first_even_when_it_is_not_first_in_the_file():
+    a, b = NamedChat("a", "ollama"), NamedChat("b", "ollama")
+    catalogue = _catalogue(_entry("smoke_alt", a), _entry("smoke_chat", b, default=True))
+    items = _models(_setup(catalogue)).json()
+    assert [(i["id"], i["default"]) for i in items] == [("smoke_chat", True), ("smoke_alt", False)]
+
+
+def test_unmarked_default_is_the_first_entry_in_catalogue_order():
+    a, b, c = (NamedChat(m, "ollama") for m in "abc")
+    catalogue = _catalogue(_entry("alpha", a), _entry("beta", b), _entry("gamma", c))
+    assert catalogue.default_for("default").id == "alpha"
+    items = _models(_setup(catalogue)).json()
+    assert [(i["id"], i["default"]) for i in items] == [
+        ("alpha", True),
+        ("beta", False),
+        ("gamma", False),
+    ]

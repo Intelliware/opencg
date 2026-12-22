@@ -1229,3 +1229,30 @@ def test_chat_model_adapter_must_serve_chat(tmp_path):
     )
     with pytest.raises(ValidationError, match="can't serve chat"):
         _catalogue(tmp_path, body=body)
+
+
+def _env_entry(monkeypatch, model_id: str, **fields):
+    for key, value in {
+        "provider": "ollama",
+        "base_url": "http://x:11434",
+        "model": model_id,
+        **fields,
+    }.items():
+        monkeypatch.setenv(
+            f"OPENCG__PROVIDERS__CHAT_MODELS__{model_id.upper()}__{key.upper()}", value
+        )
+
+
+def test_env_only_chat_models_are_sorted_by_id(tmp_path, monkeypatch):
+    for model_id in ("zeta", "alpha", "mid"):
+        _env_entry(monkeypatch, model_id)
+    entries = load_config(tmp_path / "missing.yaml").providers.chat_models
+    assert list(entries) == ["alpha", "mid", "zeta"]
+
+
+def test_env_chat_models_follow_the_files_and_keep_a_touched_entrys_place(tmp_path, monkeypatch):
+    _env_entry(monkeypatch, "aaa_env")
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT_MODELS__QWEN_LOCAL__LABEL", "Touched")
+    entries = _catalogue(tmp_path).providers.chat_models
+    assert list(entries) == ["gemma_cloud", "qwen_local", "aaa_env"]
+    assert entries["qwen_local"].label == "Touched"

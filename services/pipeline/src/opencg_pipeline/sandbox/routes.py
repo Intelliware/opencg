@@ -73,7 +73,7 @@ def _sse(name: str, payload: Any) -> str:
 
 @router.get("/sandbox/models")
 async def sandbox_models(request: Request) -> list[SandboxModel]:
-    """The models the caller's tenant may use, in configuration order (D2, D7).
+    """The models the caller's tenant may use: its default first, then configuration order (D2, D7).
 
     Allowed to a caller holding `sandbox.chat` or `sandbox.agent` (D11), enforced by the
     guard. An empty list means no model for the tenant; the chat and agent routes then 503.

@@ -1041,6 +1041,20 @@ def _apply_env_overrides(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _order_chat_models(data: dict[str, Any], file_ids: list[str]) -> None:
+    """Fix `providers.chat_models` order: file entries in file order, then env-only by ID.
+
+    Environment variables carry no order, so entries that exist only there are sorted by
+    ID after the file's (add-chat-model-selection D2).
+    """
+    models = (data.get("providers") or {}).get("chat_models")
+    if not isinstance(models, dict):
+        return
+    from_file = [i for i in file_ids if i in models]
+    rest = sorted(i for i in models if i not in from_file)
+    data["providers"]["chat_models"] = {i: models[i] for i in [*from_file, *rest]}
+
+
 def load_config(path: str | Path | None = None) -> openCGConfig:
     """Load YAML (if present) then layer env-var overrides on top."""
     raw: dict[str, Any] = {}
@@ -1049,5 +1063,7 @@ def load_config(path: str | Path | None = None) -> openCGConfig:
     p = Path(path)
     if p.is_file():
         raw = yaml.safe_load(p.read_text()) or {}
+    file_ids = list((raw.get("providers") or {}).get("chat_models") or {})
     raw = _apply_env_overrides(raw)
+    _order_chat_models(raw, file_ids)
     return openCGConfig.model_validate(raw)

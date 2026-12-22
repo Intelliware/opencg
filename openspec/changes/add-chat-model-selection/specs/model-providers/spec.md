@@ -37,6 +37,11 @@ A catalogue entry with a `tenants` list SHALL be offered only to callers whose i
 - **WHEN** entry `qwen_local` lists `tenants: [acme]` and a caller's tenant is `default`
 - **THEN** `qwen_local` is not offered to that caller
 
+#### Scenario: Environment-only entries have a deterministic order
+
+- **WHEN** entries exist only as environment variables, or some in the file and others only as environment variables
+- **THEN** configuration order is the file's entries in file order, then the environment-only entries sorted by ID, and an unmarked default is the first of them
+
 #### Scenario: Conflicting defaults
 
 - **WHEN** two entries are marked `default` and neither has a `tenants` list
