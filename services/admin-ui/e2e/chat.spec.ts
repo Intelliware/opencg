@@ -130,6 +130,7 @@ test.describe("as bob (reader)", () => {
     await expect(picker).toHaveValue("smoke_chat");
     await picker.selectOption("smoke_alt");
     await ask(page, QUESTION);
-    await expect(page.getByText("Smoke chat (alt)", { exact: true })).toBeVisible();
+    // The answer's model label is a <span>; the picker's <option> also reads "Smoke chat (alt)".
+    await expect(page.locator("span", { hasText: /^Smoke chat \(alt\)$/ })).toBeVisible();
   });
 });
