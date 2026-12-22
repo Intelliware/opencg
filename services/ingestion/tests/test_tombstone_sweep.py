@@ -247,7 +247,9 @@ async def _ingest(store, cfg, docs, *, prefix=PREFIX, actor=None, unreadable=(),
         actor=actor or pipeline_runner.CLI_ACTOR,
         unreadable=frozenset(unreadable),
     )
-    return await pipeline_runner.ingest_documents(docs, cfg=cfg, sweep=sweep, **kwargs)
+    return await pipeline_runner.ingest_documents(
+        docs, cfg=cfg, tenant="default", sweep=sweep, **kwargs
+    )
 
 
 # --- what gets swept -------------------------------------------------------------
@@ -406,7 +408,7 @@ async def test_without_a_sweep_nothing_is_tombstoned(env):
     await _ingest(store, cfg, [_doc("a.md"), _doc("b.md")])
     tracer.attrs.clear()
 
-    summary = await pipeline_runner.ingest_documents([_doc("a.md")], cfg=cfg)
+    summary = await pipeline_runner.ingest_documents([_doc("a.md")], cfg=cfg, tenant="default")
 
     assert summary.tombstoned is None and store.tombstone_calls == []
     assert "tombstone_skipped" not in tracer.attrs and "tombstoned" not in tracer.attrs
@@ -571,7 +573,7 @@ def _patch_repo(monkeypatch, store: _Store, docs, *, during_clone=None, unreadab
 async def test_run_reads_the_clock_before_the_clone(env, monkeypatch):
     store, _, _, cfg = env
     _patch_repo(monkeypatch, store, [_doc("a.md"), _doc("b.md")])
-    await pipeline_runner.run("https://example.com/repo.git", cfg)
+    await pipeline_runner.run("https://example.com/repo.git", cfg, "default")
 
     def concurrent_run_adds_new_md(s: _Store) -> None:
         uri = f"{PREFIX}new.md"
@@ -581,7 +583,7 @@ async def test_run_reads_the_clock_before_the_clone(env, monkeypatch):
 
     # This run's tree predates new.md (another run wrote it while we cloned).
     _patch_repo(monkeypatch, store, [_doc("a.md")], during_clone=concurrent_run_adds_new_md)
-    summary = await pipeline_runner.run("https://example.com/repo.git", cfg)
+    summary = await pipeline_runner.run("https://example.com/repo.git", cfg, "default")
 
     assert f"{PREFIX}new.md" in store.live(PREFIX)
     assert f"{PREFIX}b.md" in store.dead(PREFIX)
@@ -592,7 +594,7 @@ async def test_run_reads_the_clock_before_the_clone(env, monkeypatch):
 async def test_run_passes_unreadable_ids_and_the_actor_and_counts_the_metric(env, monkeypatch):
     store, _, _, cfg = env
     _patch_repo(monkeypatch, store, [_doc("a.md"), _doc("b.md"), _doc("locked.md")])
-    await pipeline_runner.run("https://example.com/repo.git", cfg)
+    await pipeline_runner.run("https://example.com/repo.git", cfg, "default")
     locked = _stable_id(TENANT, f"{PREFIX}locked.md")
     _patch_repo(monkeypatch, store, [_doc("a.md")], unreadable={locked})
     labels = {"connector": "git"}
@@ -600,7 +602,7 @@ async def test_run_passes_unreadable_ids_and_the_actor_and_counts_the_metric(env
     actor = pipeline_runner.RunActor(principal="alice", roles=("admin",), auth_method="oidc")
 
     summary = await pipeline_runner.run(
-        "https://example.com/repo.git", cfg, run_id="run-9", actor=actor
+        "https://example.com/repo.git", cfg, "default", run_id="run-9", actor=actor
     )
 
     assert summary.tombstoned == 2  # b.md and its chunk; locked.md is kept
@@ -616,11 +618,11 @@ async def test_run_passes_unreadable_ids_and_the_actor_and_counts_the_metric(env
 async def test_a_tree_with_every_file_removed_is_swept(env, monkeypatch):
     store, _, _, cfg = env
     _patch_repo(monkeypatch, store, [_doc("a.md"), _doc("b.md")])
-    await pipeline_runner.run("https://example.com/repo.git", cfg)
+    await pipeline_runner.run("https://example.com/repo.git", cfg, "default")
     assert store.live(PREFIX)
 
     _patch_repo(monkeypatch, store, [])
-    summary = await pipeline_runner.run("https://example.com/repo.git", cfg)
+    summary = await pipeline_runner.run("https://example.com/repo.git", cfg, "default")
 
     assert summary.parents == 0
     assert store.live(PREFIX) == set()

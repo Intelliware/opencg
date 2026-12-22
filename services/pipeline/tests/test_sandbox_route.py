@@ -43,6 +43,12 @@ class _Catalog:
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
         return set(entity_ids)
 
+    async def entity_states(self, *, entity_ids: list[str]):
+        from opencg_pipeline.storage.catalog import EntityState
+
+        live = await self.live_entity_ids(tenant="default", entity_ids=entity_ids)
+        return {e: EntityState("default", None, "internal") for e in live}
+
     async def supersession_links(self, *, tenant: str, entity_ids: list[str]):
         return {}, {}
 

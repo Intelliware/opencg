@@ -142,19 +142,21 @@ class _Conn:
     async def fetch(self, sql: str, *args: Any):
         self._check(sql)
         db = self.db
-        if "FROM opencg.concept_source WHERE entity_id" in sql:
+        if "FROM opencg.concept_source WHERE tenant = $2 AND entity_id" in sql:
+            assert args[1] == "default"
             return [
                 {"concept_id": s["concept_id"]} for s in db["sources"] if s["entity_id"] == args[0]
             ]
-        if "FROM opencg.relationship_evidence WHERE entity_id" in sql:
-            assert args[1] == "ossie-import/%"
+        if "FROM opencg.relationship_evidence ev JOIN opencg.entity e" in sql:
+            assert "e.tenant = $3" in sql and args[1:] == ("ossie-import/%", "default")
             ids = {
                 e["edge_id"]
                 for e in db["evidence"]
                 if e["entity_id"] == args[0] and e["version"].startswith("ossie-import/")
             }
             return [{"edge_id": i} for i in ids]
-        if "FROM opencg.concept_link_evidence WHERE entity_id" in sql:
+        if "FROM opencg.concept_link_evidence ev" in sql:
+            assert "e.tenant = $2" in sql and args[1] == "default"
             return [
                 {"link_id": e["link_id"]} for e in db["link_evidence"] if e["entity_id"] == args[0]
             ]
@@ -279,6 +281,7 @@ class _Conn:
         self._check(sql)
         db = self.db
         if sql.lstrip().startswith("SELECT 1 FROM opencg.concept") and "FOR UPDATE" in sql:
+            assert "WHERE tenant = $1 AND entity_id = $3" in sql and args[0] == "default"
             self.locked_concepts.append(list(args[1]))
             return
         if "pg_advisory_xact_lock" in sql:
@@ -297,15 +300,18 @@ class _Conn:
                 "metadata": json.loads(args[9]),
             }
         elif "DELETE FROM opencg.concept_source" in sql:
+            assert "tenant = $2" in sql and args[1] == "default"
             db["sources"] = [s for s in db["sources"] if s["entity_id"] != args[0]]
         elif "DELETE FROM opencg.relationship_evidence" in sql:
-            assert args[1] == "ossie-import/%"
+            assert "USING opencg.entity e" in sql and "e.tenant = $3" in sql
+            assert args[1:] == ("ossie-import/%", "default")
             db["evidence"] = [
                 e
                 for e in db["evidence"]
                 if not (e["entity_id"] == args[0] and e["version"].startswith("ossie-import/"))
             ]
         elif "DELETE FROM opencg.concept_link_evidence" in sql:
+            assert "e.tenant = $2" in sql and args[1] == "default"
             db["link_evidence"] = [e for e in db["link_evidence"] if e["entity_id"] != args[0]]
         elif "INSERT INTO opencg.kind_label" in sql:
             db["labels"].append(

@@ -99,9 +99,9 @@ SKIPPED = ("opencg_ingestion_skipped_total", {"connector": "custom-api", "reason
 
 
 @pytest.mark.asyncio
-async def run(source, cfg, **kwargs):
+async def run(source, cfg, tenant, **kwargs):
     kwargs.setdefault("actor", sync.SCHEDULER_ACTOR)
-    return await sync.run_source(source, cfg, **kwargs)
+    return await sync.run_source(source, cfg, "default", **kwargs)
 
 
 # --- the connector -------------------------------------------------------------------
@@ -270,11 +270,11 @@ async def test_invalid_records_are_left_out_and_counted_once(api, world, quiet_c
         ]
     }
     before = sample(*SKIPPED)
-    summary = await run(make_source(), quiet_cfg)
+    summary = await run(make_source(), quiet_cfg, "default")
     assert summary.parents == 2
     assert sample(*SKIPPED) - before == 9
     # An unchanged second run doesn't count them again.
-    again = await run(make_source(), quiet_cfg)
+    again = await run(make_source(), quiet_cfg, "default")
     assert again.unchanged
     assert sample(*SKIPPED) - before == 9
 
@@ -310,7 +310,7 @@ def test_a_body_spread_over_several_matches_is_joined(api):
 @pytest.mark.asyncio
 async def test_a_skipped_body_counts_in_the_run(api, world, quiet_cfg):
     api.payload = {"items": [*ITEMS, {"id": "BAD", "content": None}]}
-    summary = await run(make_source(), quiet_cfg)
+    summary = await run(make_source(), quiet_cfg, "default")
     assert (summary.parents, summary.skipped) == (2, 1)
 
 
@@ -478,7 +478,7 @@ async def test_classification_from_a_record_field(api, world, quiet_cfg):
         "opencg_ingestion_skipped_total",
         {"connector": "custom-api", "reason": "unmapped_classification"},
     )
-    summary = await run(source, quiet_cfg)
+    summary = await run(source, quiet_cfg, "default")
     assert summary.parents == 1
     rows = [r for r in world.entities.values() if r["source_uri"].startswith(PREFIX + "A")]
     assert rows and {r["classification"] for r in rows} == {"confidential:hr"}
@@ -496,7 +496,7 @@ async def test_classification_from_a_record_field(api, world, quiet_cfg):
 
 @pytest.mark.asyncio
 async def test_a_run_writes_under_the_connector_name(api, world, quiet_cfg):
-    summary = await run(make_source(), quiet_cfg)
+    summary = await run(make_source(), quiet_cfg, "default")
     assert (summary.parents, summary.chunks) == (2, 2)
     assert {row["source"] for row in world.entities.values()} == {"custom-api"}
     assert world.collections == ["custom-api"]
@@ -512,14 +512,14 @@ async def test_a_code_like_title_is_still_text(api, world, quiet_cfg, monkeypatc
 
     monkeypatch.setattr(pipeline_runner, "_extract_code", no_code)
     api.payload = {"items": [{"id": "S", "title": "setup.py", "content": "import os\n\nos.x()"}]}
-    summary = await run(make_source(), quiet_cfg)
+    summary = await run(make_source(), quiet_cfg, "default")
     assert summary.parents == 1
 
 
 @pytest.mark.asyncio
 async def test_markdown_bodies_keep_heading_paths(api, world, quiet_cfg):
     api.payload = {"items": [{"id": "M", "content": "# Leave\n\nTake it.\n\n## Sick\n\nRest."}]}
-    await run(make_source({"body_format": "markdown"}), quiet_cfg)
+    await run(make_source({"body_format": "markdown"}), quiet_cfg, "default")
     headings = {
         row["metadata"].get("heading_path")
         for row in world.entities.values()
@@ -535,7 +535,7 @@ async def test_the_token_is_sent_from_its_secret(api, world, quiet_cfg, monkeypa
         {"auth": {"header": "Authorization", "secret": "api_token", "prefix": "Bearer "}},
         secrets={"api_token": {"env": TOKEN_ENV}},
     )
-    await run(source, quiet_cfg)
+    await run(source, quiet_cfg, "default")
     assert api.requests[0].headers["authorization"] == f"Bearer {TOKEN}"
 
 
@@ -552,7 +552,7 @@ async def test_the_token_is_redacted_from_a_stored_error(api, world, quiet_cfg, 
         secrets={"api_token": {"env": TOKEN_ENV}},
     )
     with pytest.raises(sync.SourceRunError) as exc:
-        await run(source, quiet_cfg)
+        await run(source, quiet_cfg, "default")
     state = world.states[(quiet_cfg.tenant, "policies")]
     assert TOKEN not in state.last_error and "***" in state.last_error
     assert TOKEN not in str(exc.value)
@@ -574,7 +574,7 @@ async def test_the_token_is_not_forwarded_across_origins(api, world, quiet_cfg, 
         {"auth": {"header": "Authorization", "secret": "api_token", "prefix": "Bearer "}},
         secrets={"api_token": {"env": TOKEN_ENV}},
     )
-    summary = await run(source, quiet_cfg)
+    summary = await run(source, quiet_cfg, "default")
     assert summary.parents == 2
     assert [r.headers.get("authorization") for r in api.requests] == [f"Bearer {TOKEN}", None]
 
@@ -589,7 +589,7 @@ async def test_a_secret_with_a_control_character_fails_without_its_value(
         secrets={"api_token": {"env": TOKEN_ENV}},
     )
     with pytest.raises(sync.SourceRunError, match="contains a control character") as exc:
-        await run(source, quiet_cfg)
+        await run(source, quiet_cfg, "default")
     assert "def-ghi" not in str(exc.value)
     assert api.requests == []
 
@@ -607,7 +607,7 @@ async def test_the_host_is_redacted_from_a_stored_error(world, quiet_cfg, monkey
     monkeypatch.setattr(CustomApiConnector, "resolver", private)
     monkeypatch.setattr(CustomApiConnector, "inner_backend", NoNetwork())
     with pytest.raises(sync.SourceRunError):
-        await run(make_source(), quiet_cfg)
+        await run(make_source(), quiet_cfg, "default")
     error = world.states[(quiet_cfg.tenant, "policies")].last_error
     assert "private address" in error
     assert "api.example.com" not in error and "10.0.0.5" not in error
@@ -619,7 +619,7 @@ async def test_the_host_is_redacted_from_a_stored_error(world, quiet_cfg, monkey
 async def test_a_non_json_response_fails_the_run(api, world, quiet_cfg, content_type):
     api.content_type = content_type
     with pytest.raises(sync.SourceRunError, match="content type"):
-        await run(make_source(), quiet_cfg)
+        await run(make_source(), quiet_cfg, "default")
     assert world.entities == {}
 
 
@@ -627,18 +627,18 @@ async def test_a_non_json_response_fails_the_run(api, world, quiet_cfg, content_
 async def test_a_failed_status_is_reported_by_number(api, world, quiet_cfg):
     api.status = 503
     with pytest.raises(sync.SourceRunError, match="status 503"):
-        await run(make_source(), quiet_cfg)
+        await run(make_source(), quiet_cfg, "default")
 
 
 @pytest.mark.asyncio
 async def test_too_many_records_fails_and_keeps_the_cursor(api, world, quiet_cfg):
     source = make_source({"max_records": 2})
-    await run(source, quiet_cfg)
+    await run(source, quiet_cfg, "default")
     cursor = world.states[(quiet_cfg.tenant, "policies")].cursor
     world.entities.clear()
     api.payload = {"items": [*ITEMS, {"id": "P-3", "content": "third"}]}
     with pytest.raises(sync.SourceRunError, match="more than max_records"):
-        await run(source, quiet_cfg)
+        await run(source, quiet_cfg, "default")
     state = world.states[(quiet_cfg.tenant, "policies")]
     assert world.entities == {}
     assert state.cursor == cursor and state.last_status == "failed"
@@ -650,12 +650,12 @@ async def test_too_many_records_fails_and_keeps_the_cursor(api, world, quiet_cfg
 @pytest.mark.asyncio
 async def test_an_unchanged_poll_ingests_nothing(api, world, quiet_cfg):
     source = make_source()
-    await run(source, quiet_cfg)
+    await run(source, quiet_cfg, "default")
     first = world.states[(quiet_cfg.tenant, "policies")].cursor
     upserts, opens = len(world.upserts), world.vector_opens
     world.entities.clear()
 
-    summary = await run(source, quiet_cfg)
+    summary = await run(source, quiet_cfg, "default")
     assert summary.unchanged and summary.parents == 0
     assert world.entities == {}  # no entity written
     assert len(world.upserts) == upserts and world.vector_opens == opens  # no embedding
@@ -666,10 +666,10 @@ async def test_an_unchanged_poll_ingests_nothing(api, world, quiet_cfg):
 @pytest.mark.asyncio
 async def test_a_changed_record_re_ingests(api, world, quiet_cfg):
     source = make_source()
-    await run(source, quiet_cfg)
+    await run(source, quiet_cfg, "default")
     first = world.states[(quiet_cfg.tenant, "policies")].cursor
     api.payload = {"items": [{**ITEMS[0], "content": "Take it twice."}, ITEMS[1]]}
-    summary = await run(source, quiet_cfg)
+    summary = await run(source, quiet_cfg, "default")
     assert summary.parents == 2 and not summary.unchanged
     assert world.states[(quiet_cfg.tenant, "policies")].cursor != first
 
@@ -678,9 +678,9 @@ async def test_a_changed_record_re_ingests(api, world, quiet_cfg):
 async def test_a_body_that_becomes_valid_changes_the_cursor(api, world, quiet_cfg):
     source = make_source()
     api.payload = {"items": [{"id": "A", "content": None}]}
-    await run(source, quiet_cfg)
+    await run(source, quiet_cfg, "default")
     api.payload = {"items": [{"id": "A", "content": "now valid"}]}
-    summary = await run(source, quiet_cfg)
+    summary = await run(source, quiet_cfg, "default")
     assert summary.parents == 1
 
 

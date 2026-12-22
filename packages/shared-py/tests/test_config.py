@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
-from opencg_shared.config import load_config
+from opencg_shared.config import load_config, openCGConfig
 from pydantic import ValidationError
 
 
@@ -887,6 +887,47 @@ def test_routing_rejects_control_chars_and_whitespace_in_url(bad_url):
                 },
             }
         )
+
+
+# --- tenancy.tenants -------------------------------------------------------
+
+
+def test_tenants_default_to_the_deployment_tenant():
+    cfg = openCGConfig.model_validate({"tenant": "acme"})
+    assert cfg.tenancy.tenants == ["acme"]
+
+
+def test_tenants_accept_a_list_a_comma_string_and_a_single_value():
+    base = {"tenant": "default"}
+    listed = openCGConfig.model_validate({**base, "tenancy": {"tenants": ["default", "acme"]}})
+    assert listed.tenancy.tenants == ["default", "acme"]
+    comma = openCGConfig.model_validate({**base, "tenancy": {"tenants": "default, acme"}})
+    assert comma.tenancy.tenants == ["default", "acme"]
+    single = openCGConfig.model_validate({**base, "tenancy": {"tenants": "default"}})
+    assert single.tenancy.tenants == ["default"]
+
+
+def test_tenants_from_env_single_and_comma(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENCG__TENANCY__TENANTS", "default")
+    assert load_config(tmp_path / "none.yaml").tenancy.tenants == ["default"]
+    monkeypatch.setenv("OPENCG__TENANCY__TENANTS", "default,acme")
+    assert load_config(tmp_path / "none.yaml").tenancy.tenants == ["default", "acme"]
+
+
+@pytest.mark.parametrize("bad", ["Acme", "-acme", "a b", "a" * 64, "acme/x"])
+def test_tenant_names_are_validated(bad):
+    with pytest.raises(ValidationError):
+        openCGConfig.model_validate({"tenancy": {"tenants": ["default", bad]}})
+
+
+def test_deployment_tenant_must_be_listed():
+    with pytest.raises(ValidationError, match="deployment tenant"):
+        openCGConfig.model_validate({"tenant": "default", "tenancy": {"tenants": ["acme"]}})
+
+
+def test_duplicate_tenants_refused():
+    with pytest.raises(ValidationError):
+        openCGConfig.model_validate({"tenancy": {"tenants": ["default", "default"]}})
 
 
 def test_agent_sandbox_defaults_env_overrides_and_bounds(tmp_path, monkeypatch):

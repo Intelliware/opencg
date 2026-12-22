@@ -739,6 +739,33 @@ class IngestionCfg(BaseModel):
         return sources
 
 
+_TENANT_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+
+
+class TenancyCfg(BaseModel):
+    """The tenants this deployment serves. Empty means "just `tenant`" (see openCGConfig)."""
+
+    tenants: list[str] = Field(default_factory=list)
+
+    @field_validator("tenants", mode="before")
+    @classmethod
+    def _split(cls, value: Any) -> Any:
+        # `OPENCG__TENANCY__TENANTS=acme` arrives as a bare string with no comma.
+        if isinstance(value, str):
+            return [v.strip() for v in value.split(",") if v.strip()]
+        return value
+
+    @field_validator("tenants")
+    @classmethod
+    def _names(cls, tenants: list[str]) -> list[str]:
+        for name in tenants:
+            if not _TENANT_NAME.match(name):
+                raise ValueError(f"tenant {name!r}: must match {_TENANT_NAME.pattern}")
+        if len(set(tenants)) != len(tenants):
+            raise ValueError("tenants: duplicate name")
+        return tenants
+
+
 class EnrichmentStreamCfg(BaseModel):
     visibility_timeout_seconds: int = Field(default=300, ge=1)
     max_attempts: int = Field(default=3, ge=1)
@@ -828,6 +855,7 @@ class SandboxCfg(BaseModel):
 
 class openCGConfig(BaseModel):
     tenant: str = "default"
+    tenancy: TenancyCfg = Field(default_factory=TenancyCfg)
     identity: IdentityCfg = Field(default_factory=IdentityCfg)
     postgres: PostgresCfg = Field(default_factory=PostgresCfg)
     qdrant: QdrantCfg = Field(default_factory=QdrantCfg)
@@ -848,10 +876,26 @@ class openCGConfig(BaseModel):
     usage: UsageCfg = Field(default_factory=UsageCfg)
 
     @model_validator(mode="after")
+    def _deployment_tenant_is_listed(self) -> openCGConfig:
+        if not _TENANT_NAME.match(self.tenant):
+            raise ValueError(f"tenant {self.tenant!r}: must match {_TENANT_NAME.pattern}")
+        if not self.tenancy.tenants:
+            self.tenancy.tenants = [self.tenant]
+        elif self.tenant not in self.tenancy.tenants:
+            raise ValueError(f"tenancy.tenants: must include the deployment tenant {self.tenant!r}")
+        return self
+
+    @model_validator(mode="after")
     def _rerank_needs_an_endpoint(self) -> openCGConfig:
         if self.retrieval.rerank.enabled and self.providers.rerank is None:
             raise ValueError("retrieval.rerank.enabled is true but providers.rerank is not set")
         return self
+
+    def for_tenant(self, tenant: str) -> openCGConfig:
+        """A copy of this config acting for `tenant`, which must be one of `tenancy.tenants`."""
+        if tenant not in self.tenancy.tenants:
+            raise ValueError(f"tenant {tenant!r} is not in tenancy.tenants {self.tenancy.tenants}")
+        return self.model_copy(update={"tenant": tenant})
 
     def embeddings_endpoint(self) -> ProviderEndpoint:
         """The endpoint embedding clients use, with its adapter resolved.

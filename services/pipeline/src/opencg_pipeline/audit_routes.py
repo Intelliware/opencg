@@ -85,7 +85,7 @@ async def search_audit(
     except ValueError:
         raise _invalid("malformed cursor") from None
     rows, next_cursor = await request.app.state.audit.search(
-        tenant=security.auth_of(request).identity.tenant,
+        tenant=security.tenant_of(request),
         correlation_id=correlation_id,
         principal=principal,
         tool=tool,
@@ -104,7 +104,7 @@ async def place_legal_hold(request: Request, audit_id: str = Path(pattern=_AUDIT
         raise _invalid("audit_id is outside 1 to 2^63-1")
     result = await request.app.state.audit.place_legal_hold(
         int(audit_id),
-        tenant=security.auth_of(request).identity.tenant,
+        tenant=security.tenant_of(request),
         on_conn=security.insert_pending_access_row,
     )
     if result is None:

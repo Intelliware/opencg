@@ -10,8 +10,11 @@ than top_k fused candidates and the entitle stage keeps the first top_k allowed 
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+
+from opencg_shared.metrics import WRONG_TENANT_HITS
 
 from opencg_pipeline.providers import EmbeddingProvider
 from opencg_pipeline.storage.catalog import CatalogHit, CatalogStore
@@ -35,6 +38,19 @@ __all__ = [
 
 _OVERFETCH_CAP = 200
 
+log = logging.getLogger(__name__)
+
+
+def count_wrong_tenant(stage: str, wrong_tenant: int) -> None:
+    """Count hits whose catalogue row is another tenant's (expected always zero).
+
+    The vector filter already scopes by tenant, so a non-zero count means the
+    Qdrant payload and the catalogue disagree (add-multi-tenancy-foundations, design D4).
+    """
+    if wrong_tenant:
+        WRONG_TENANT_HITS.labels(stage=stage).inc(wrong_tenant)
+        log.error("%d %s hit(s) belong to another tenant than the caller's", wrong_tenant, stage)
+
 
 def overfetch_limit(top_k: int) -> int:
     """How many vector hits to request so dropping tombstoned ones still leaves top_k."""
@@ -43,15 +59,26 @@ def overfetch_limit(top_k: int) -> int:
 
 async def drop_tombstoned(
     hits: list[VectorHit], *, catalog: CatalogStore, tenant: str, limit: int
-) -> tuple[list[VectorHit], int]:
-    """Keep hits whose catalogue row is live, in order, up to `limit`.
+) -> tuple[list[VectorHit], int, int]:
+    """Keep hits whose catalogue row is the caller's and live, in order, up to `limit`.
 
     Tombstoning only marks the Postgres row; the Qdrant point is unchanged.
-    Returns (kept, number of tombstoned or missing hits dropped).
+    Returns (kept, tombstoned or missing dropped, other-tenant dropped). Kept
+    hits carry the catalogue row's tenant.
     """
-    live = await catalog.live_entity_ids(tenant=tenant, entity_ids=[h.entity_id for h in hits])
-    kept = [h for h in hits if h.entity_id in live]
-    return kept[:limit], len(hits) - len(kept)
+    states = await catalog.entity_states(entity_ids=[h.entity_id for h in hits])
+    kept: list[VectorHit] = []
+    tombstoned = wrong_tenant = 0
+    for h in hits:
+        st = states.get(h.entity_id)
+        if st is None or (st.tenant == tenant and st.tombstoned_at is not None):
+            tombstoned += 1
+        elif st.tenant != tenant:
+            wrong_tenant += 1
+        else:
+            h.payload = {**h.payload, "tenant": st.tenant}
+            kept.append(h)
+    return kept[:limit], tombstoned, wrong_tenant
 
 
 async def keep_visible_live(
@@ -61,31 +88,32 @@ async def keep_visible_live(
     tenant: str,
     classifications: Iterable[str],
     limit: int,
-) -> tuple[list[VectorHit], int, int]:
-    """Keep hits whose catalogue row is live and visible, in order, up to `limit`.
+) -> tuple[list[VectorHit], int, int, int]:
+    """Keep hits whose catalogue row is the caller's, live and visible, in order, up to `limit`.
 
     One catalogue query. A hit is dropped when its row is tombstoned or
-    missing, or when the row's classification is outside `classifications`
-    (a stale Qdrant payload: the catalogue is the source of truth). Kept hits
-    carry the catalogue classification. Returns (kept, tombstoned or missing
-    dropped, dropped by the catalogue classification check).
+    missing, belongs to another tenant, or has a classification outside
+    `classifications` (a stale Qdrant payload: the catalogue is the source of
+    truth). Kept hits carry the catalogue classification and tenant. Returns
+    (kept, tombstoned or missing dropped, dropped by the classification check,
+    other-tenant dropped).
     """
     allowed = set(classifications)
-    live = await catalog.live_entity_classifications(
-        tenant=tenant, entity_ids=[h.entity_id for h in hits]
-    )
+    states = await catalog.entity_states(entity_ids=[h.entity_id for h in hits])
     kept: list[VectorHit] = []
-    tombstoned = hidden = 0
+    tombstoned = hidden = wrong_tenant = 0
     for h in hits:
-        cls = live.get(h.entity_id)
-        if cls is None:
+        st = states.get(h.entity_id)
+        if st is None or (st.tenant == tenant and st.tombstoned_at is not None):
             tombstoned += 1
-        elif cls not in allowed:
+        elif st.tenant != tenant:
+            wrong_tenant += 1
+        elif st.classification not in allowed:
             hidden += 1
         else:
-            h.payload = {**h.payload, "classification": cls}
+            h.payload = {**h.payload, "classification": st.classification, "tenant": st.tenant}
             kept.append(h)
-    return kept[:limit], tombstoned, hidden
+    return kept[:limit], tombstoned, hidden, wrong_tenant
 
 
 @dataclass
@@ -100,6 +128,8 @@ class Candidate:
     via: list[str]
     # The dense leg's cosine similarity; `score` is the rank-only fusion score.
     dense_score: float | None = None
+    # The catalogue row's tenant, for the policy backstop (design D7).
+    tenant: str = ""
     # 1-based positions in each leg's own result list, before entitlement; they feed
     # the explanation, which renumbers them over the candidates a caller may read.
     dense_rank: int | None = None
@@ -199,19 +229,35 @@ async def run(
 
     # Dense leg: embed query, search Qdrant. Lexical leg: Postgres FTS+trgm.
     # Both run in parallel.
-    async def dense_leg() -> tuple[list[VectorHit], int, list[str], int, str, str, float | None]:
+    async def dense_leg() -> (
+        tuple[list[VectorHit], int, int, list[str], int, str, str, float | None]
+    ):
         if opts.dense_weight <= 0:  # the plan skips this leg: no embedding, no search
-            return [], 0, [], 0, embeddings.model, embeddings.provider, None
+            return [], 0, 0, [], 0, embeddings.model, embeddings.provider, None
         emb = await embeddings.embed(f"{opts.query_prefix}{query}")
         hits = await vector.search(
-            sources=None, vector=emb.vector, limit=overfetch_limit(n), filters=vector_filters
+            sources=None,
+            vector=emb.vector,
+            limit=overfetch_limit(n),
+            tenant=tenant,
+            filters=vector_filters,
         )
         if hasattr(hits, "collections"):
             collections = sorted(set(hits.collections))
         else:
             collections = sorted({h.collection for h in hits if h.collection})
-        kept, dropped = await drop_tombstoned(hits, catalog=catalog, tenant=tenant, limit=n)
-        return kept, dropped, collections, emb.tokens_in, emb.model, emb.provider, emb.cost_usd
+        kept, dropped, wrong = await drop_tombstoned(hits, catalog=catalog, tenant=tenant, limit=n)
+        count_wrong_tenant("retrieve", wrong)
+        return (
+            kept,
+            dropped,
+            wrong,
+            collections,
+            emb.tokens_in,
+            emb.model,
+            emb.provider,
+            emb.cost_usd,
+        )
 
     async def lexical_leg() -> list[CatalogHit]:
         if opts.keyword_weight <= 0:
@@ -229,6 +275,7 @@ async def run(
         (
             dense_hits,
             tombstoned_filtered,
+            wrong_tenant,
             collections,
             embed_tokens_in,
             embed_model,
@@ -259,6 +306,7 @@ async def run(
             classification=h.payload.get("classification", "internal"),
             via=["dense"],
             dense_score=h.score,
+            tenant=h.payload.get("tenant", ""),
             dense_rank=rank,
         )
     for rank, c in enumerate(lexical_hits, start=1):
@@ -280,6 +328,7 @@ async def run(
             text=c.text,
             classification=c.classification,
             via=["lexical"],
+            tenant=c.tenant,
             lexical_rank=rank,
             lexical_score=c.score,
         )
@@ -298,6 +347,7 @@ async def run(
         "lexical_count": len(lexical_hits),
         "fused_count": len(candidates),
         "tombstoned_filtered": tombstoned_filtered,
+        "wrong_tenant": wrong_tenant,
         "profile_mismatch": count_profile_mismatch(
             dense_hits, opts.profile_name, opts.profile_fingerprint
         ),

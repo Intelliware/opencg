@@ -1,14 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ConceptCommunityResponse, ConceptDetail as ConceptDetailType } from "@opencg/shared";
+import type { ConceptCommunityResponse } from "@opencg/shared";
 import type { ForceGraphMethods, NodeObject, LinkObject } from "react-force-graph-2d";
 import { CommunityLegend } from "@/components/CommunityLegend";
-import { ConceptDetail } from "@/components/ConceptDetail";
 import { ConceptSearch } from "@/components/ConceptSearch";
 import { PolicyUnavailable } from "@/components/PolicyUnavailable";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   COMMUNITY_COLOURS,
   buildGraphModel,
@@ -17,7 +15,8 @@ import {
   type GraphNode,
   type TraverseData,
 } from "./graph-model";
-import { PolicyUnavailableError, isPolicyUnavailable, throwIfPolicyUnavailable } from "@/lib/policy";
+import { useConceptPanel } from "@/lib/concept-panel";
+import { PolicyUnavailableError, throwIfPolicyUnavailable } from "@/lib/policy";
 import { checkProxyAuth } from "@/lib/proxy-client";
 
 type FgNode = NodeObject<GraphNode>;
@@ -80,13 +79,6 @@ async function fetchCommunity(conceptId: string): Promise<ConceptCommunityRespon
   return (await res.json()) as ConceptCommunityResponse;
 }
 
-async function fetchDetail(conceptId: string): Promise<ConceptDetailType | null> {
-  const res = await fetch(`/api/proxy/graph/concepts/${conceptId}`, { cache: "no-store" });
-  await checkProxyAuth(res, "view this concept");
-  if (!res.ok || (await isPolicyUnavailable(res))) return null;
-  return (await res.json()) as ConceptDetailType;
-}
-
 function syncUrl(focus: string, depth: number, includeCandidates: boolean, community: string | null) {
   const qs = new URLSearchParams(window.location.search);
   qs.set("tab", "map");
@@ -103,31 +95,28 @@ export function GraphExplorer({
   initialFocus,
   initialDepth,
   initialCandidates,
-  initialCommunity = null,
+  communityOf,
+  onCommunityChange,
 }: {
   initialFocus: string | null;
   initialDepth: number;
   initialCandidates: boolean;
-  /** A concept id whose whole community the Map opens on (the shared link). */
-  initialCommunity?: string | null;
+  /** The concept whose whole community the Map shows, or null for a neighbourhood. Owned by the parent so the concept panel can switch it. */
+  communityOf: string | null;
+  onCommunityChange: (conceptId: string | null) => void;
 }) {
   const [focus, setFocus] = useState<string | null>(initialFocus);
   const [depth, setDepth] = useState(initialDepth);
   const [includeCandidates, setIncludeCandidates] = useState(initialCandidates);
-  // The concept whose whole community the Map shows, instead of a neighbourhood.
-  const [communityOf, setCommunityOf] = useState<string | null>(initialCommunity);
   const [highlightId, setHighlightId] = useState<string | null>(null);
-  const [communitySummary, setCommunitySummary] = useState<string | null>(null);
   const [data, setData] = useState<TraverseData>({ nodes: [], edges: [] });
-  const [detail, setDetail] = useState<ConceptDetailType | null>(null);
-  // A focus in the URL means a detail card is on its way from the first render.
-  const [detailLoading, setDetailLoading] = useState(Boolean(initialFocus));
   const [error, setError] = useState<string | null>(null);
   const [policyUnavailable, setPolicyUnavailable] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const [hoverId, setHoverId] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(initialFocus);
+  const panel = useConceptPanel();
+  const selectedId = panel.conceptId;
 
   // Load the force-graph component on the client only (it touches `window`).
   const [FG, setFG] = useState<React.ComponentType<Record<string, unknown>> | null>(null);
@@ -201,44 +190,17 @@ export function GraphExplorer({
     };
   }, [focus, depth, includeCandidates, communityOf]);
 
-  // Load the detail card for the selected concept.
+  // Walking to another concept inside the panel moves the map behind it.
   useEffect(() => {
-    if (!selectedId) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- clears the detail card when the selection is cleared; no fetch to run
-      setDetail(null);
-      setDetailLoading(false);
-      return;
-    }
-    let active = true;
-    setDetailLoading(true);
-    // A missing, forbidden or unreachable concept ends the wait too, so the
-    // placeholder never outlives the request it stands in for.
-    fetchDetail(selectedId)
-      .then((d) => active && setDetail(d))
-      .catch(() => active && setDetail(null))
-      .finally(() => active && setDetailLoading(false));
-    return () => {
-      active = false;
-    };
-  }, [selectedId]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the panel's concept (in the URL) drives the map's focus
+    if (selectedId && !communityOf) setFocus(selectedId);
+  }, [selectedId, communityOf]);
 
-  // The summary comes with the community read, not the detail payload. It is
-  // best effort: a failed read just leaves the panel without one.
-  const communityId = detail?.community?.id ?? null;
+  // "Show community" in the panel sets `communityOf`: focus follows it.
   useEffect(() => {
-    if (!selectedId || !communityId) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- clears a summary that belongs to the previous selection
-      setCommunitySummary(null);
-      return;
-    }
-    let active = true;
-    fetchCommunity(selectedId)
-      .then(({ community }) => active && setCommunitySummary(community?.summary ?? null))
-      .catch(() => active && setCommunitySummary(null));
-    return () => {
-      active = false;
-    };
-  }, [selectedId, communityId]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the parent's community choice drives the map's focus
+    if (communityOf) setFocus(communityOf);
+  }, [communityOf]);
 
   const model = useMemo(() => buildGraphModel(data, focus), [data, focus]);
 
@@ -322,18 +284,25 @@ export function GraphExplorer({
     [],
   );
 
-  // Focusing a concept (node click, search pick, or neighbour navigation) both
-  // selects it (loads detail) and re-seeds the traversal around it.
-  const focusConcept = useCallback((conceptId: string) => {
-    setSelectedId(conceptId);
-    setFocus(conceptId);
-    setCommunityOf(null);
-  }, []);
+  // A node click or search pick re-seeds the traversal around the concept and
+  // opens its panel; focus returns to the map when the panel closes.
+  const { open: openPanel } = panel;
+  const focusConcept = useCallback(
+    (conceptId: string) => {
+      setFocus(conceptId);
+      onCommunityChange(null);
+      // The map's focus replaces the current entry first, so Back from the
+      // panel's entry lands on the map as it is now.
+      syncUrl(conceptId, depth, includeCandidates, null);
+      openPanel(conceptId, containerRef.current);
+    },
+    [openPanel, depth, includeCandidates, onCommunityChange],
+  );
 
-  // In a community view a click selects, so the view stays on the community.
+  // In a community view a click opens the panel only, so the view stays on the community.
   const onNodeClick = useCallback(
-    (node: FgNode) => (communityOf ? setSelectedId(node.id) : focusConcept(node.id)),
-    [communityOf, focusConcept],
+    (node: FgNode) => (communityOf ? openPanel(node.id, containerRef.current) : focusConcept(node.id)),
+    [communityOf, focusConcept, openPanel],
   );
 
   const onEngineStop = useCallback(() => {
@@ -352,7 +321,7 @@ export function GraphExplorer({
   }
 
   return (
-    <div className="flex flex-col gap-3 lg:flex-row">
+    <div className="flex flex-col gap-3">
       <div className="min-w-0 flex-1 space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-muted-foreground">Depth</span>
@@ -374,7 +343,7 @@ export function GraphExplorer({
             {includeCandidates ? "Candidates: on" : "Candidates: off"}
           </Button>
           {communityOf ? (
-            <Button size="sm" variant="outline" onClick={() => setCommunityOf(null)}>
+            <Button size="sm" variant="outline" onClick={() => onCommunityChange(null)}>
               Back to neighbourhood
             </Button>
           ) : null}
@@ -391,7 +360,9 @@ export function GraphExplorer({
         />
         <div
           ref={containerRef}
-          className="h-[560px] w-full overflow-hidden rounded-lg border bg-muted/20"
+          // Focus returns here when the concept panel closes.
+          tabIndex={-1}
+          className="h-[560px] w-full overflow-hidden rounded-lg border bg-muted/20 focus:outline-none"
         >
           {policyUnavailable ? (
             <div className="flex h-full items-center justify-center p-6">
@@ -429,26 +400,6 @@ export function GraphExplorer({
           )}
         </div>
       </div>
-      {detail && !policyUnavailable ? (
-        <aside className="w-full shrink-0 lg:w-80">
-          <ConceptDetail
-            concept={detail}
-            onNavigate={focusConcept}
-            communitySummary={communitySummary}
-            onShowCommunity={() => {
-              setFocus(detail.concept_id);
-              setCommunityOf(detail.concept_id);
-            }}
-          />
-        </aside>
-      ) : detailLoading ? (
-        // Hold the card's column while it loads, from the first render when
-        // the URL has a focus, so the map does not resize under the pointer
-        // when the card arrives.
-        <aside className="hidden shrink-0 lg:block lg:w-80" aria-hidden>
-          <Skeleton className="h-64 w-full rounded-lg" />
-        </aside>
-      ) : null}
     </div>
   );
 }

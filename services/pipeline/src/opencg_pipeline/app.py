@@ -132,14 +132,14 @@ async def lifespan(app: FastAPI):
     await catalog.connect()
     await audit.connect()
     await graph.connect()
-    # Existing collections gain the `classification` payload index that the
-    # entitled vector search filters on (fix-entitled-list-paging, design D4).
-    # Best-effort: search still works without it, only slower, and ingest
-    # creates it on the next upsert.
+    # Existing collections gain the `classification` and `tenant` payload
+    # indexes that vector search filters on (fix-entitled-list-paging D4;
+    # add-multi-tenancy-foundations D4). Best-effort: search still works without them,
+    # only slower, and ingest creates them on the next upsert.
     try:
-        await vector.ensure_classification_indexes()
+        await vector.ensure_payload_indexes()
     except Exception as exc:  # startup must not fail on Qdrant
-        log.warning("could not ensure the Qdrant classification index: %s", exc)
+        log.warning("could not ensure the Qdrant payload indexes: %s", exc)
     app.state.cfg = cfg
     app.state.tracer = tracer
     app.state.catalog = catalog
@@ -420,6 +420,7 @@ async def retrieve_core(
         span.set_attribute("lexical_count", retr_tel["lexical_count"])
         span.set_attribute("fused_count", retr_tel["fused_count"])
         span.set_attribute("tombstoned_filtered", retr_tel["tombstoned_filtered"])
+        span.set_attribute("wrong_tenant", retr_tel["wrong_tenant"])
         span.set_attribute("profile_mismatch", retr_tel["profile_mismatch"])
         span.set_attribute("model", retr_tel["embed_model"])
         span.set_attribute("provider", retr_tel["embed_provider"])
@@ -702,6 +703,7 @@ async def retrieve_audited(
     auth = security.auth_of(request)
     # oidc / api-key: identity from the token only; none: the body's, else the stub.
     ident_in = security.body_identity_or(request, req.identity)
+    await security.require_listed_tenant(request, "pipeline", ident_in, auth.auth_method)
     req = req.model_copy(update={"identity": ident_in})
 
     request_start = time.perf_counter()
@@ -983,14 +985,14 @@ async def _write_error_audit(
 @app.get("/audit/recent")
 async def audit_recent(request: Request, limit: int = 50) -> dict:
     # Scoped to the caller's tenant (from the token's tenant claim when configured).
-    tenant = security.auth_of(request).identity.tenant
+    tenant = security.tenant_of(request)
     rows = await app.state.audit.list_recent(tenant, limit=limit)
     return {"items": rows}
 
 
 @app.get("/audit/{audit_id}")
 async def audit_detail(audit_id: int, request: Request) -> dict:
-    tenant = security.auth_of(request).identity.tenant
+    tenant = security.tenant_of(request)
     row = await app.state.audit.get(audit_id, tenant=tenant)
     if not row:
         raise HTTPException(status_code=404, detail="not found")

@@ -32,6 +32,11 @@ export const SignedIn: Story = {
   args: { user: { principal: "alice", roles: ["admin", "reader"] }, onToggleCollapse: () => {} },
 };
 
+/** A caller whose token names a tenant: shown after the roles. */
+export const SignedInWithTenant: Story = {
+  args: { user: { principal: "dave", roles: ["admin", "reader"], tenant: "acme" }, onToggleCollapse: () => {} },
+};
+
 /** The 52 px rail. Every name survives, in the tooltips. */
 export const Collapsed: Story = {
   args: { collapsed: true, user: { principal: "alice", roles: ["admin"] }, onToggleCollapse: () => {} },

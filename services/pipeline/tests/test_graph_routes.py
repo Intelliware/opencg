@@ -186,6 +186,81 @@ def test_detail_projects_the_concept_and_its_neighbours():
     assert peers == ["payments"]  # not falcon, not the legal-only edge
 
 
+def _documented_world() -> FakeGraphStore:
+    """_world() with titles, a parent document for the public chunk and spans."""
+    store = FakeGraphStore()
+    store.add_entity("handbook", title="Payments handbook")
+    store.add_entity(
+        "pub", title="Payments handbook (chunk 1)", parent="handbook", heading_path="API > Ledger"
+    )
+    store.add_entity("ledger-doc", title="Ledger notes")
+    store.add_entity("legal", "confidential:legal", title="Settlement memo", parent="handbook")
+    store.add_concept("payments", "Payments API", source_entity_id="pub")
+    store.add_source("payments", "pub")
+    store.add_source("payments", "legal")
+    store.add_concept("ledger", "Ledger", source_entity_id="ledger-doc")
+    store.add_source("ledger", "ledger-doc")
+    store.add_edge(
+        "e-pub",
+        "payments",
+        "ledger",
+        evidence=[("pub", 0.6), ("legal", 0.9)],
+        state="confirmed",
+        spans={"pub": "posts to the ledger", "legal": "settlement terms"},
+    )
+    return store
+
+
+def test_detail_lists_entitled_sources_with_their_documents():
+    client, _, _ = _client(_documented_world())
+    sources = client.get("/graph/concepts/payments").json()["sources"]
+    assert sources == [
+        {
+            "entity_id": "pub",
+            "title": "Payments handbook (chunk 1)",
+            "document_id": "handbook",
+            "document_title": "Payments handbook",
+        }
+    ]
+
+    legal, _, _ = _client(_documented_world(), legal=True)
+    ids = [s["entity_id"] for s in legal.get("/graph/concepts/payments").json()["sources"]]
+    assert ids == ["legal", "pub"]  # most recent first
+
+
+def test_a_parent_of_another_classification_is_not_named():
+    client, _, _ = _client(_documented_world(), legal=True)
+    sources = client.get("/graph/concepts/payments").json()["sources"]
+    legal = next(s for s in sources if s["entity_id"] == "legal")
+    # The memo's parent is public, the memo legal: the memo stands for itself.
+    assert legal["document_id"] == "legal" and legal["document_title"] == "Settlement memo"
+
+
+def test_neighbour_evidence_carries_entitled_spans_only():
+    client, _, _ = _client(_documented_world())
+    body = client.get("/graph/concepts/ledger").json()
+    [neighbour] = body["neighbours_confirmed"]
+    assert neighbour["evidence"] == [
+        {
+            "entity_id": "pub",
+            "title": "Payments handbook (chunk 1)",
+            "document_id": "handbook",
+            "document_title": "Payments handbook",
+            "source_uri": "git://repo/pub",
+            "heading_path": "API > Ledger",
+            "span": "posts to the ledger",
+        }
+    ]
+    assert [e["entity_id"] for e in neighbour["evidence"]] == neighbour["evidence_entity_ids"]
+    text = client.get("/graph/concepts/ledger").text
+    assert "settlement terms" not in text and "Settlement memo" not in text
+
+    legal, _, _ = _client(_documented_world(), legal=True)
+    [neighbour] = legal.get("/graph/concepts/ledger").json()["neighbours_confirmed"]
+    assert [e["span"] for e in neighbour["evidence"]] == ["settlement terms", "posts to the ledger"]
+    assert [e["entity_id"] for e in neighbour["evidence"]] == neighbour["evidence_entity_ids"]
+
+
 def test_edges_list_hides_legal_evidence_and_edges():
     client, _, _ = _client()
     body = client.get("/graph/edges").json()

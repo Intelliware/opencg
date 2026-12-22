@@ -225,15 +225,17 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 
 ### redesign-admin-graph-and-vectors
 
-- **Status:** ready
+- **Status:** in-progress
+- **Change:** [proposal](./openspec/changes/redesign-admin-graph-and-vectors/proposal.md)
 - **Size:** M
-- **Capabilities:** admin-ui
-- **Depends on:** redesign-admin-ui
-- **Source:** redesign-admin-ui (2026-12-02)
+- **Capabilities:** admin-ui, knowledge-graph, vector-index
+- **Depends on:** redesign-admin-ui, add-graph-entitlement
+- **Source:** redesign-admin-ui (2026-12-02); admin UI usability audit (2026-12-10)
+- **Owner:** `emphilip`
 
-**Problem:** the graph page's tabs are full-page links without tab semantics, the map canvas uses hard-coded colours and has no text alternative, merging concepts asks for comma-separated UUIDs in `window.prompt()`, and editing a relationship type uses another prompt. The vector page's results are hard to scan and its usage line shows raw field names such as `tokens_in`, and the graph's "candidate edges" go unexplained.
+**Problem:** the graph page's tabs are full-page links without tab semantics, the map canvas uses hard-coded colours and has no text alternative, merging concepts asks for comma-separated UUIDs in `window.prompt()`, and editing a relationship type uses another prompt. The vector page's results are hard to scan and its usage line shows raw field names such as `tokens_in`, and the graph's "candidate edges" go unexplained. The 2026-12-10 audit added: the map opens on an unconnected concept with candidates off, so a graph of 781 candidate relationships looks empty; candidate rows show two raw concept UUIDs and overflow a phone; the concept and candidate lists stop at 50 and concept detail loses the tabs; evidence links all read "evidence"; vector searches aren't in the URL, "show neighbours" re-runs the search with the snippet, results don't link to entities, and two passages of one document show as two results.
 
-**Scope:** `/graph` and `/vectors` on the new design system: accessible tabs, a themed map with a keyboard-reachable list of the visible concepts, a concept picker for merge and a dialog for edit-type, a search-first vector page, and plain-language labels with short explanations for token usage and candidate relationships (with e2e updated). Each page registers its primary actions in the command palette and removes its routes from the accessibility exceptions list. The graph behaviour in the `admin-ui` spec stays as it is.
+**Scope:** `/graph` and `/vectors` on the new design system: accessible tabs, a themed map with a keyboard-reachable list of the visible concepts, a concept picker for merge and a dialog for edit-type, a search-first vector page, and plain-language labels with short explanations for token usage and candidate relationships (with e2e updated). Each page registers its primary actions in the command palette and removes its routes from the accessibility exceptions list. The graph behaviour in the `admin-ui` spec stays as it is. From the audit: a map that opens on a connected concept; concept names on edge lists and source titles on evidence (projected by `add-graph-entitlement`); paged concept and candidate lists with concept detail inside its tab; vector searches in the URL; results grouped by document, with `parent_entity_id` and `chunk_index` on hits and links to entity pages; and "show neighbours" renamed to what it does. Readable, bulk candidate review (owner request, 2026-12-10): each candidate as a sentence with both concepts' descriptions and the evidence passage inline, grouped by source document with filters, sorts and counts, confidence only when it varies, bulk and keyboard promote and reject, and a finished state. A shared concept slide-over panel (owner request, 2026-12-10), opened from every concept name on the graph pages and kept in the URL as `concept=<id>`, replaces the inline and in-tab detail views; `redesign-admin-data-pages` and `add-ontology-admin-ui` reuse it. Reuses `surface-admin-write-errors`' write helper and confirmation dialogs.
 
 ### add-permission-aware-admin-actions
 
@@ -751,17 +753,43 @@ Status: approved for implementation under the owner's instruction to execute the
 
 **Scope:** store runs in Postgres and show their history in `/ingestion`.
 
-### add-multi-tenancy
+### add-multi-tenancy-foundations
+
+- **Status:** in-progress
+- **Owner:** `emphilip`
+- **Change:** [proposal](./openspec/changes/add-multi-tenancy-foundations/proposal.md)
+- **Size:** M
+- **Capabilities:** identity-access, catalog-store, vector-index, entitlement-audit, knowledge-graph, ingestion, admin-ui
+- **Depends on:** add-graph-entitlement
+- **Source:** README "Not in v0"; narrowed from add-multi-tenancy by the owner (2026-12-13)
+
+**Problem:** a tenant comes from the token, but most routes and stores use the single deployment tenant instead, so data is not isolated per tenant.
+
+**Scope:** every pipeline and ingestion route and store scoped to the caller's tenant through one helper (single tenant by default), a configured tenant list with `403 tenant_unknown`, deployment-only vocabulary writes, the Qdrant tenant filter, the OPA `tenant_mismatch` backstop, ingestion's `--tenant`, the admin UI's tenant display, and two-tenant unit suites proving no route crosses tenants. Composite database keys, a second tenant in the dev realm, per-tenant run history, live second-tenant checks and multi-tenant operations docs are `add-multi-tenancy`'s.
+
+### add-tenant-administration
 
 - **Status:** ready
-- **Size:** L
-- **Capabilities:** identity-access, catalog-store, vector-index, entitlement-audit
-- **Depends on:** add-graph-entitlement
-- **Source:** README "Not in v0"
+- **Size:** M
+- **Capabilities:** identity-access, catalog-store, vector-index, knowledge-graph, admin-ui
+- **Depends on:** add-multi-tenancy-foundations
+- **Source:** split from add-multi-tenancy-foundations (design D9)
 
-**Problem:** a tenant comes from the token, but data is not fully isolated per tenant across every store and route.
+**Problem:** tenants are a static configured list; there is no way to add, disable or delete one at runtime, and the relationship vocabulary and configuration are shared by every tenant.
 
-**Scope:** tenant isolation in Postgres, Qdrant and the graph on every route, tenant administration, and tests proving that no data crosses tenants.
+**Scope:** a tenant table with create, disable and delete (including Qdrant point and graph clean-up), per-tenant configuration and vocabulary, tenant-scoped OPA data, an admin UI tenant view, and a decision on collections per tenant. The static list's operations docs and second-tenant test accounts are `add-multi-tenancy`'s.
+
+### add-tenant-row-security
+
+- **Status:** ready
+- **Size:** M
+- **Capabilities:** catalog-store, knowledge-graph, entitlement-audit
+- **Depends on:** add-multi-tenancy-foundations
+- **Source:** split from add-multi-tenancy-foundations (design D9)
+
+**Problem:** the tenant boundary in Postgres rests on application scoping (and, once `add-multi-tenancy` lands, composite foreign keys on writes); the database does not itself refuse a read of another tenant's rows.
+
+**Scope:** row-level security with `FORCE ROW LEVEL SECURITY` on every tenant table, a non-owner application role, the tenant set per transaction, and tests proving that a query without the tenant setting returns nothing.
 
 ### add-contributor-guides
 
@@ -837,3 +865,15 @@ Status: approved for implementation under the owner's instruction to execute the
 **Problem:** chat can use Ollama or any OpenAI-compatible server, but not Anthropic's Messages API directly.
 
 **Scope:** an Anthropic adapter for the chat capability on the provider registry, with `usage.input_tokens` and `usage.output_tokens` accounting, price rows with `source` and `as_of`, and recorded-response tests. Start it only once the owner decides to use an Anthropic API key.
+
+### add-multi-tenancy
+
+- **Status:** ready
+- **Size:** L
+- **Capabilities:** identity-access, catalog-store, knowledge-graph, ingestion, smoke-testing, admin-ui
+- **Depends on:** add-multi-tenancy-foundations
+- **Source:** deferred from add-multi-tenancy-foundations by the owner (2026-12-13); starting point the branch `add-multi-tenancy-full`
+
+**Problem:** the foundations scope every route and store to the caller's tenant, but the database does not refuse a row linking two tenants, the dev realm has no second tenant, so no live check proves the boundary, run history is shared by every tenant, and there are no operations docs for running several tenants.
+
+**Scope:** composite `(tenant, id)` foreign keys with a `tenant` column and backfill on `relationship_evidence` and `entity_graph_state`, its `/readyz` entry and a Postgres integration test; a `tenant` attribute and token mapper in the dev Keycloak realm, with `dave` and an `acme` smoke client in a second tenant and the oidc overlay's tenant claim and list; per-tenant run history (unless `add-durable-ingestion-runs` replaces the store first); the second-tenant smoke stage and e2e spec; and operations docs for listing tenants, the migration and ingesting per tenant. Runtime tenant administration stays in `add-tenant-administration`, row-level security in `add-tenant-row-security`.

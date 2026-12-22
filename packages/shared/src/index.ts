@@ -461,10 +461,28 @@ export interface RelationshipEdge {
   tombstoned_at?: string | null;
 }
 
+/** An entitled source of a concept, and the document it belongs to. */
+export interface ConceptSourceRef {
+  entity_id: string;
+  title?: string | null;
+  document_id: string;
+  document_title?: string | null;
+}
+
+/** An entitled evidence entity of an edge, with the passage the extractor quoted. */
+export interface EvidenceRef extends ConceptSourceRef {
+  source_uri?: string | null;
+  /** The chunk's headings, joined with " > ". */
+  heading_path?: string | null;
+  span?: string | null;
+}
+
 export interface Neighbour {
   edge: RelationshipEdge;
   peer: ConceptListItem;
   evidence_entity_ids: readonly string[];
+  /** Same entities as `evidence_entity_ids`, in the same order; absent from older pipelines. */
+  evidence?: readonly EvidenceRef[];
 }
 
 /** A view community as a legend or detail panel names it (add-graph-communities, D10). */
@@ -495,6 +513,8 @@ export interface ConceptCommunityResponse {
 }
 
 export interface ConceptDetail extends Concept {
+  /** Entitled current sources, most recent first; absent from older pipelines. */
+  sources?: readonly ConceptSourceRef[];
   neighbours_confirmed: readonly Neighbour[];
   neighbours_candidate: readonly Neighbour[];
   community?: CommunitySummaryRef | null;

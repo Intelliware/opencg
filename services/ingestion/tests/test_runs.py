@@ -225,3 +225,14 @@ async def test_prune_deletes_only_finished_rows_older_than_the_retention():
     assert "status NOT IN ('queued', 'running')" in sql and "tenant = $1" in sql
     assert "started_at < now() - make_interval(days => $2)" in sql
     assert args == (TENANT, 30)
+
+
+@pytest.mark.asyncio
+async def test_a_per_call_tenant_overrides_the_stores_default():
+    pool = _Pool()
+    await _store(pool).add(connector="git", repo="r", tenant="acme")
+    assert pool.calls[0][1][1] == "acme"
+    pool = _Pool()
+    pool.rows = [_row()]
+    await _store(pool).list_page(tenant="acme")
+    assert pool.calls[0][1][0] == "acme"

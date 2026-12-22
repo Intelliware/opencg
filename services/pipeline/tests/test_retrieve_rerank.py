@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from opencg_pipeline import app as app_module
 from opencg_pipeline.providers import EmbeddingResult, RerankResult
 from opencg_pipeline.stages.hybrid_retrieval import candidate_limit
-from opencg_pipeline.storage.catalog import CatalogHit
+from opencg_pipeline.storage.catalog import CatalogHit, EntityState
 from opencg_shared import metrics, openCGConfig, pricing
 from opencg_shared.config import PriceEntry
 from opentelemetry.sdk.trace import TracerProvider
@@ -68,8 +68,8 @@ class _Catalog:
         self.limits.append(limit)
         return self.hits[:limit]
 
-    async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
-        return set(entity_ids)
+    async def entity_states(self, *, entity_ids: list[str]) -> dict[str, EntityState]:
+        return {eid: EntityState("default", None, "internal") for eid in entity_ids}
 
 
 class _Vector:
