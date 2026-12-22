@@ -25,22 +25,22 @@
 
 ## 4. Admin UI
 
-- [ ] 4.1 Proxy route handler for `GET /sandbox/models`.
-- [ ] 4.2 `ModelPicker` in `src/components/` with stories (one model, several, one unavailable) and unit tests, including preselecting the first available model when the default is unavailable (D9).
-- [ ] 4.3 The Chat page sends the chosen model with each question, keeps it in tab state only, and shows the model's label on each answer.
-- [ ] 4.3a The Agent page: `AgentRunner` loads the models, `AgentRunForm` renders the shared `ModelPicker` and sends `model` with the run, `AgentReport` shows the label; update `AgentRunForm.stories.tsx`, `AgentReport.stories.tsx` and `AgentRunner.test.tsx`.
-- [ ] 4.4 `make storybook-a11y` passes in both themes.
+- [x] 4.1 Proxy route handler for `GET /sandbox/models`. Verified: `route.test.ts` (list passthrough, refusal status, 502, auth error); it forwards the pipeline's answer, so an Agent-only user gets the list.
+- [x] 4.2 `ModelPicker` in `src/components/` with stories (one model, several, one unavailable) and unit tests, including preselecting the first available model when the default is unavailable (D9). Verified: `ModelPicker.test.tsx` (one model as text, several, unavailable disabled with reason, empty, `preselectModel` falls back to the first available, hook loads and degrades); stories for one, several, one unavailable.
+- [x] 4.3 The Chat page sends the chosen model with each question, keeps it in tab state only, and shows the model's label on each answer. Verified: `SandboxChat.test.tsx` (chosen model sent, label shown on the answer, no `model` when the list is empty).
+- [x] 4.3a The Agent page: `AgentRunner` loads the models, `AgentRunForm` renders the shared `ModelPicker` and sends `model` with the run, `AgentReport` shows the label; update `AgentRunForm.stories.tsx`, `AgentReport.stories.tsx` and `AgentRunner.test.tsx`. Verified: `AgentRunner.test.tsx` (picker, `model` sent, label on the report header, none when the list is empty); stories updated for `AgentRunForm`, `AgentReport`, `AgentRunner`. The list route accepts either action, so an Agent-only user gets the picker.
+- [x] 4.4 `make storybook-a11y` passes in both themes. Verified: 305 passed, including the new `ModelPicker`, `AgentRunForm`, `AgentReport` and `SandboxChat` stories.
 
 ## 5. Stack tests
 
-- [ ] 5.1 The smoke chat stub answers for two model names; the smoke test configures two catalogue entries, asks on the non-default one, and checks the `start` event's model on both `/sandbox/chat` and `/sandbox/agent`, and the token metric's `model` label.
-- [ ] 5.2 An e2e spec as `bob` chooses the non-default model and sees its label on the answer; a second does the same on the Agent page.
+- [x] 5.1 The smoke chat stub answers for two model names; the smoke test configures two catalogue entries, asks on the non-default one, and checks the `start` event's model on both `/sandbox/chat` and `/sandbox/agent`, and the token metric's `model` label. Written; CI runs it. The stub answers for `smoke-chat` and `smoke-chat-alt` and counts requests per model; the smoke overlay configures `smoke_chat` (default) and `smoke_alt` through `OPENCG__PROVIDERS__CHAT_MODELS__*` variables; the new step asks both routes on `smoke_alt`, checks `start`, the stub's per-model count, the unknown-model 422 and the token metric label. `bash -n` and the YAML parse pass.
+- [x] 5.2 An e2e spec as `bob` chooses the non-default model and sees its label on the answer; a second does the same on the Agent page. Written; CI runs it. Specs as `bob` in `e2e/chat.spec.ts` and `e2e/agent.spec.ts`; `pnpm typecheck` (including e2e) passes.
 - [ ] 5.3 `make smoke` and `make e2e` pass against the live stack.
 
 ## 6. Docs and close-out
 
-- [ ] 6.1 `docs/OPERATIONS.md`: configuring chat models and tenants, keys from the environment, what a hosted model receives, and cost.
-- [ ] 6.2 `docs/API.md` (`GET /sandbox/models`, the `model` field on both routes, the new error code) and `docs/ADMIN_UI.md` (the picker on both pages); `make check-docs` passes.
-- [ ] 6.3 `CHANGELOG.md` entry.
+- [x] 6.1 `docs/OPERATIONS.md`: configuring chat models and tenants, keys from the environment, what a hosted model receives, and cost. Verified: `make check-docs` ("Choosing chat models").
+- [x] 6.2 `docs/API.md` (`GET /sandbox/models`, the `model` field on both routes, the new error code) and `docs/ADMIN_UI.md` (the picker on both pages); `make check-docs` passes. Verified: `make check-docs`.
+- [x] 6.3 `CHANGELOG.md` entry.
 - [x] 6.4 Accept `adapter` and configured `capabilities` on entries with a test (D6; `add-provider-adapters` is merged). Verified: `test_config.py::test_chat_model_accepts_adapter_and_configured_capabilities` and the adapter-must-serve-chat refusal.
 - [ ] 6.5 `openspec validate add-chat-model-selection --strict` passes; after `add-answer-sandbox` and `add-agent-sandbox` archive, archive this change and delete its roadmap item in the same PR.

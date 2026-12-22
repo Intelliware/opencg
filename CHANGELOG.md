@@ -6,6 +6,7 @@ All notable changes to openCG are recorded here. The format follows [Keep a Chan
 
 ### Added
 
+- **Choose the chat model** (`add-chat-model-selection`). List several models under `providers.chat_models` and say which tenants may use each; Chat and Agent then show a model picker, send the choice with each question or run, and label every answer with its model. New `GET /sandbox/models`, a `model` field on `POST /sandbox/chat` and `/sandbox/agent`, and `422 sandbox_model_unavailable`. A deployment that configures nothing behaves as before, except that a model reporting no tool calling is now refused (`docs/OPERATIONS.md`, "Choosing chat models").
 - **Multi-tenancy foundations** (`add-multi-tenancy-foundations`). Every route and store now runs in the caller's tenant: list the tenants a deployment serves in `OPENCG__TENANCY__TENANTS` (default: just `OPENCG__TENANT`), and each caller sees only the tenant their token names. Every catalogue, vector, graph and audit read and write is scoped to it, OPA denies a candidate from another tenant, and ingestion takes `--tenant`. The admin UI shows the signed-in caller's tenant. New counter `opencg_wrong_tenant_hits_total`.
 
 ### Breaking

@@ -42,9 +42,12 @@ The answer sandbox lets a signed-in user ask a question and watch how an answer 
 
 | Method and path | Purpose |
 |---|---|
+| `GET /sandbox/models` | The chat models the caller's tenant may use, in configuration order (allowed with action `sandbox.chat` or `sandbox.agent`) |
 | `POST /sandbox/chat` | Ask one question; answers with a `text/event-stream` trace of every step (action `sandbox.chat`) |
 
-The body is `{question, history?}`, where `history` is a list of up to six earlier `{question, answer}` pairs. Each event has an `event:` line with its name and a `data:` line of JSON. The first event is `start`; the last is `answer` or `error`.
+The body is `{question, history?, model?}`, where `history` is a list of up to six earlier `{question, answer}` pairs. Each event has an `event:` line with its name and a `data:` line of JSON. The first event is `start`; the last is `answer` or `error`.
+
+`GET /sandbox/models` returns a list of `{id, label, provider, model, default, available, unavailable_reason, tools, thinking, priced}`. `unavailable_reason` is `not_configured` or `no_tool_calling` when `available` is false, and `tools` is `null` when the model's capabilities could not be read. It never includes a base URL or key. `model` on a chat or agent request is one of those IDs; leave it out to use the tenant's default. An ID that is unknown, or that the caller's tenant may not use, gets `422 sandbox_model_unavailable` (the same body for both) before any model call or rate-limit count, and a tenant with no model gets `503 sandbox_unavailable`. The `start` event carries the chosen model's `id` and `label` as well as its `provider` and `model`.
 
 | Event | Data |
 |---|---|
@@ -79,7 +82,7 @@ Chat offers `retrieve_for_context`, `traverse_graph` and `lookup_graph`. `graph_
 
 #### Agent runs
 
-`POST /sandbox/agent` simulates the orchestrator agent that would sit outside openCG (action `sandbox.agent`). openCG lookups run for real as the caller; actions for other agents are simulated and never executed. The body is `{goal, input?, agents?}`:
+`POST /sandbox/agent` simulates the orchestrator agent that would sit outside openCG (action `sandbox.agent`). openCG lookups run for real as the caller; actions for other agents are simulated and never executed. The body is `{goal, input?, agents?, model?}`:
 
 - `goal` is up to 1,000 characters.
 - `input` is optional text or JSON up to 20,000 characters, used for the run only and never stored or written to audit rows.
@@ -280,6 +283,6 @@ The tools are listed in [`MCP.md`](./MCP.md#tools).
 
 ## Admin UI (`http://localhost:3000`)
 
-Browser code never calls the pipeline directly. It goes through same-origin Next route handlers: `/api/proxy/search/vector`, `/api/proxy/entities/{id}`, `/api/proxy/ingestion/git/run`, `/api/proxy/graph/**` and `/api/proxy/sandbox/chat`, which streams the answer sandbox's events through without buffering.
+Browser code never calls the pipeline directly. It goes through same-origin Next route handlers: `/api/proxy/search/vector`, `/api/proxy/entities/{id}`, `/api/proxy/ingestion/git/run`, `/api/proxy/graph/**`, `/api/proxy/sandbox/models` and `/api/proxy/sandbox/chat`, which streams the answer sandbox's events through without buffering.
 
 The admin UI also serves `/api/healthz` (liveness that doesn't depend on the pipeline) and, in `oidc` mode, `/api/auth/signin`, `/api/auth/callback` and `/api/auth/signout`.

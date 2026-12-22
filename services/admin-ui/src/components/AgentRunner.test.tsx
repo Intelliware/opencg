@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AgentRunner } from "./AgentRunner";
 import { AGENT_EVENTS } from "./fixtures-agent";
+import { MODELS } from "./fixtures-sandbox";
+import { nonModelCalls, sentBody, stubFetch } from "./test-fetch";
 
 vi.mock("react-force-graph-2d", () => ({ default: () => null }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
@@ -44,8 +46,7 @@ describe("AgentRunner", () => {
   });
 
   it("edits the downstream agents and sends the edited list", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(stream(sse(AGENT_EVENTS)));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = stubFetch(stream(sse(AGENT_EVENTS)));
     render(<AgentRunner />);
     expect(screen.getByLabelText("Agent 1 name")).toHaveValue("payments-agent");
     fireEvent.click(screen.getByRole("button", { name: /^Remove agent 2, notify-agent/ }));
@@ -53,7 +54,7 @@ describe("AgentRunner", () => {
     fireEvent.change(screen.getByLabelText("Agent 3 name"), { target: { value: "kyc-agent" } });
     fireEvent.change(screen.getByLabelText("Agent 3 description"), { target: { value: "Can run KYC checks." } });
     await run("Decide");
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body).agents).toEqual([
+    expect(sentBody(fetchMock).agents).toEqual([
       { name: "payments-agent", description: "Can hold, release or flag payments." },
       { name: "case-agent", description: "Can open and update cases." },
       { name: "kyc-agent", description: "Can run KYC checks." },
@@ -68,12 +69,11 @@ describe("AgentRunner", () => {
   });
 
   it("posts the goal and input, then shows the plan, steps, labels and footer", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(stream(sse(AGENT_EVENTS)));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = stubFetch(stream(sse(AGENT_EVENTS)));
     render(<AgentRunner />);
     await run("Decide", '{"a":1}');
-    expect(fetchMock.mock.calls[0][0]).toBe("/api/proxy/sandbox/agent");
-    const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(nonModelCalls(fetchMock)[0][0]).toBe("/api/proxy/sandbox/agent");
+    const sent = sentBody(fetchMock);
     expect(sent).toMatchObject({ goal: "Decide", input: '{"a":1}' });
     expect(sent.agents).toHaveLength(3);
     expect(screen.getByRole("heading", { name: "Orchestration plan" })).toBeInTheDocument();
@@ -84,7 +84,7 @@ describe("AgentRunner", () => {
   });
 
   it("lists the work items with their agent, action, context and dependencies", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream(sse(AGENT_EVENTS))));
+    stubFetch(stream(sse(AGENT_EVENTS)));
     render(<AgentRunner />);
     await run();
     const items = within(screen.getByRole("list", { name: "Work items" })).getAllByRole("listitem");
@@ -99,7 +99,7 @@ describe("AgentRunner", () => {
   });
 
   it("marks simulated steps as not executed, and real reads as openCG lookups", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream(sse(AGENT_EVENTS))));
+    stubFetch(stream(sse(AGENT_EVENTS)));
     render(<AgentRunner />);
     await run();
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Plan and steps" }));
@@ -119,7 +119,7 @@ describe("AgentRunner", () => {
   });
 
   it("opens on Context gathered, with reasons, what relies on each piece, and the unused context", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream(sse(AGENT_EVENTS))));
+    stubFetch(stream(sse(AGENT_EVENTS)));
     render(<AgentRunner />);
     await run();
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Context gathered", "Plan and steps", "Navigation", "Context window"]);
@@ -136,7 +136,7 @@ describe("AgentRunner", () => {
   });
 
   it("renders markup in the report and the input literally", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream(sse(AGENT_EVENTS))));
+    stubFetch(stream(sse(AGENT_EVENTS)));
     const { container } = render(<AgentRunner />);
     await run("g", "<img src=x onerror=alert(1)>");
     expect(container.querySelector("img")).toBeNull();
@@ -145,7 +145,7 @@ describe("AgentRunner", () => {
   });
 
   it("a fragment chip highlights it in Context gathered, a node chip highlights it in Navigation", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream(sse(AGENT_EVENTS))));
+    stubFetch(stream(sse(AGENT_EVENTS)));
     render(<AgentRunner />);
     await run();
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Plan and steps" }));
@@ -162,7 +162,7 @@ describe("AgentRunner", () => {
   });
 
   it("lets the user pick which model call's context to read", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream(sse(AGENT_EVENTS))));
+    stubFetch(stream(sse(AGENT_EVENTS)));
     render(<AgentRunner />);
     await run();
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Context window" }));
@@ -177,7 +177,7 @@ describe("AgentRunner", () => {
     [409, { detail: { code: "sandbox_busy", message: "x" } }, {}, /already in progress/],
     [500, { detail: { code: "x", message: "model exploded" } }, {}, /model exploded/],
   ])("shows the %i state", async (status, body, headers, text) => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body, { status, headers })));
+    stubFetch(Response.json(body, { status, headers }));
     render(<AgentRunner />);
     fireEvent.change(screen.getByLabelText("Goal"), { target: { value: "g" } });
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
@@ -201,5 +201,23 @@ describe("AgentRunner", () => {
     expect(screen.getByTestId("report-outcome")).toHaveTextContent("Cannot complete");
     expect(screen.getByText("openCG: no report submitted.")).toBeInTheDocument();
     expect(screen.getByText("No work items were planned.")).toBeInTheDocument();
+  });
+  it("offers the tenant's models, sends the chosen one and shows its label on the report", async () => {
+    const fetchMock = stubFetch(stream(sse(AGENT_EVENTS.map((e) => (e.event === "start" ? { ...e, data: { ...e.data, id: "qwen_local", label: MODELS[1].label } } : e)))));
+    render(<AgentRunner />);
+    const select = await screen.findByLabelText("Model");
+    expect(select).toHaveValue("gemma_cloud");
+    fireEvent.change(select, { target: { value: "qwen_local" } });
+    await run("Decide");
+    expect(sentBody(fetchMock).model).toBe("qwen_local");
+    expect(screen.getByTestId("report-model")).toHaveTextContent(`Model: ${MODELS[1].label}`);
+  });
+
+  it("sends no model when the list could not be loaded", async () => {
+    const fetchMock = stubFetch(stream(sse(AGENT_EVENTS)), []);
+    render(<AgentRunner />);
+    await run("Decide");
+    expect(screen.queryByLabelText("Model")).toBeNull();
+    expect(sentBody(fetchMock)).not.toHaveProperty("model");
   });
 });
