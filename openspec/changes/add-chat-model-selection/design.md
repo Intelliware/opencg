@@ -98,7 +98,19 @@ The owner decided (2026-12-15) that the Agent page takes the model choice too. B
 - `sandbox/models.py` exposes one `resolve_model(state, identity, model_id)` that applies the tenant filter, the default fallback and the availability check (D2, D4, D5). `sandbox_chat` and `sandbox_agent` both call it, so the allowlist and the entitlement check cannot drift. It runs after the request-shape checks and before the rate-limit admission, so a refused model counts against neither limit.
 - `run_agent` takes its chat client from the resolved entry, as the chat loop does, and its `start` event (`mode: "agent"`) carries the same `id`, `label`, `provider` and `model` fields. Tokens, spans and cost use the chosen entry's labels (D8).
 - The Agent page loads the same `GET /sandbox/models` route and renders the same `ModelPicker`, inside `AgentRunForm`; `AgentReport` shows the model's label. Rate limits stay as they are: `agent_runs_per_hour` for agent runs and `turns_per_hour` for questions, each per principal across all models.
-- No new OPA action: `sandbox.agent` still guards the agent route and `sandbox.chat` guards the list route. A caller with `sandbox.agent` but not `sandbox.chat` would get 403 on the list; the agent route then falls back to the tenant default when no `model` is sent, and the UI shows the default's label only. Operators who grant one action should grant both.
+- The list route is allowed to a caller holding `sandbox.chat` OR `sandbox.agent` (decided by the owner, 2026-12-22): a user allowed on the Agent page but not on the Chat page still gets the model picker. See D11 for how this is enforced. No new OPA action, data or revision.
+
+### D11. One list route, allowed by either sandbox action
+
+The owner decided on 2026-12-22 that `GET /sandbox/models` is readable by a caller holding `sandbox.chat` or `sandbox.agent`, because both pages show the picker.
+
+`ROUTE_ACTIONS` maps each route to exactly one action name, and the guard asks OPA about that one name. Three options were weighed:
+
+- **An "any of" form in the guard (chosen).** `ROUTE_ACTIONS` maps the route to the single name `sandbox.models`, which stays a bounded label for metrics, audit rows and `route_action_of`. A small `ANY_OF_ACTIONS` map in `security.py` expands it to `("sandbox.chat", "sandbox.agent")`; the guard asks OPA for each in turn and allows on the first allow. OPA still makes every decision, from the same `data.actions` roles, so an operator who narrows `sandbox.chat` or `sandbox.agent` in data changes the list route's audience with no second place to edit. Policy files, data and revision are untouched. When both are denied the response and the access-audit row are those of the last denial, under the action `sandbox.models`. The route-coverage test is unchanged: the route is in `ROUTE_ACTIONS`.
+- **A dedicated OPA rule.** A derived `sandbox.models` action in Rego that allows when either role list matches. It makes one OPA call, but it changes a policy and its revision (and the Helm copy of it), and it puts a derived action beside the data-driven ones, for one route.
+- **A route-level check.** The handler would ask OPA itself. It bypasses the guard, so the denial would skip the access-audit row and the bounded-action metrics every other route gets.
+
+Because the guard is shared with the ingestion service, the expansion is a plain optional map on `make_guard`; ingestion passes none and behaves as before.
 
 ## Risks / Trade-offs
 
@@ -110,7 +122,7 @@ The owner decided (2026-12-15) that the Agent page takes the model choice too. B
 
 ## Migration Plan
 
-Additive. No schema change, no OPA change. Deployments without `chat_models` get the implicit `default` entry and no visible change except the model label on each answer. Rolling back removes the list route and both pickers; configured `chat_models` blocks are then ignored by the old loader, which drops unknown keys.
+Additive. No schema change, no OPA change (D11 expands the route's action in the pipeline guard). Deployments without `chat_models` get the implicit `default` entry and no visible change except the model label on each answer. Rolling back removes the list route and both pickers; configured `chat_models` blocks are then ignored by the old loader, which drops unknown keys.
 
 ## Open Questions
 

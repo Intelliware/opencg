@@ -2,7 +2,7 @@
 
 ### Requirement: Sandbox model list
 
-The pipeline SHALL serve `GET /sandbox/models`, guarded by the `sandbox.chat` action, returning the catalogue entries offered to the caller's tenant in configuration order. Each item SHALL have `id`, `label`, `provider`, `model`, `default`, `available`, `unavailable_reason`, `tools`, `thinking` and `priced`. The response MUST NOT contain any entry's `base_url` or `api_key`.
+The pipeline SHALL serve `GET /sandbox/models`, allowed to a caller holding the `sandbox.chat` action or the `sandbox.agent` action, returning the catalogue entries offered to the caller's tenant in configuration order. Each item SHALL have `id`, `label`, `provider`, `model`, `default`, `available`, `unavailable_reason`, `tools`, `thinking` and `priced`. The response MUST NOT contain any entry's `base_url` or `api_key`.
 
 #### Scenario: Two models offered
 
@@ -14,9 +14,19 @@ The pipeline SHALL serve `GET /sandbox/models`, guarded by the `sandbox.chat` ac
 - **WHEN** an entry has an API key configured
 - **THEN** the serialised response contains no `base_url` or `api_key` field and not the key's value
 
-#### Scenario: Caller without the sandbox action
+#### Scenario: Caller with only the agent action
 
-- **WHEN** a caller whose roles lack `sandbox.chat` requests the list
+- **WHEN** a caller holding `sandbox.agent` but not `sandbox.chat` requests the list
+- **THEN** the route returns the list
+
+#### Scenario: Caller with only the chat action
+
+- **WHEN** a caller holding `sandbox.chat` but not `sandbox.agent` requests the list
+- **THEN** the route returns the list
+
+#### Scenario: Caller with neither sandbox action
+
+- **WHEN** a caller holding neither `sandbox.chat` nor `sandbox.agent` requests the list
 - **THEN** the route returns 403
 
 ### Requirement: Sandbox model choice

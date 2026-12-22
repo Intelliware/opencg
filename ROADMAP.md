@@ -368,7 +368,7 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 
 ### add-chat-model-selection
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** answer-sandbox, agent-sandbox, admin-ui, model-providers
 - **Depends on:** add-answer-sandbox, add-agent-sandbox
