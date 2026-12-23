@@ -198,3 +198,17 @@ def test_doc_must_open_with_title_and_paragraph(repo: Path, text: str) -> None:
     assert any(
         p.startswith("docs/GUIDE.md") and ("H1" in p or "paragraph" in p) for p in problems(repo)
     )
+
+
+def test_readme_needs_see_it_in_action_after_demo() -> None:
+    names = list(cd.README_SECTIONS)
+    assert names.index("See it in action") == names.index("Try the demo") + 1
+
+
+def test_oversized_png_fails_naming_file(repo: Path) -> None:
+    images = repo / "docs" / "images" / "admin-ui"
+    images.mkdir(parents=True)
+    (images / "small.png").write_bytes(b"x" * 1024)
+    (images / "big.png").write_bytes(b"x" * (600 * 1024 + 1))
+    found = problems(repo)
+    assert len(found) == 1 and "docs/images/admin-ui/big.png" in found[0]

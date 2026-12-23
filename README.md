@@ -213,6 +213,10 @@ make demo-up && make demo-seed     # signed-in stack, demo personas, all three p
 
 Then connect Claude Code, Claude Desktop or Cursor and follow the scripts in [`docs/DEMO.md`](./docs/DEMO.md).
 
+## See it in action
+
+Screenshots of the main admin UI pages are coming; until then, see [`docs/ADMIN_UI.md`](./docs/ADMIN_UI.md) for what each page does.
+
 ## Admin UI
 
 | Page | What it shows |

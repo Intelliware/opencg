@@ -43,6 +43,12 @@ jobs:
           pnpm install --frozen-lockfile
           uv sync --all-packages --frozen
 
+      - name: Admin UI changes update the guide
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch origin "${{ github.base_ref }}"
+          make check-ui-guide BASE=origin/${{ github.base_ref }}
+
       - run: make lint
       - run: make typecheck
       - run: make test

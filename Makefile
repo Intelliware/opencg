@@ -51,7 +51,7 @@ COMPOSE_LOCAL_PROD := docker compose -p opencg-local-prod \
 	-f infra/compose/docker-compose.yml -f infra/compose/docker-compose.local-prod.yml \
 	--env-file .env.local-prod --env-file .env.local-prod.keycloak --profile dev --profile idp
 
-.PHONY: help chart-sync check-chart chart-package local-prod-init up-local-prod down-local-prod smoke-local-prod bootstrap idp-prod-check idp-restrict-registration up up-d up-hot up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs smoke-obs-negative e2e e2e-ui hydration-stress ingest-git backfill-descriptions backfill-understanding storybook storybook-a11y check-agent-guides check-docs check-dashboards check-alerts check-roadmap check-service-env check-local-prod openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target bench-public bench-public-report
+.PHONY: help chart-sync check-chart chart-package local-prod-init up-local-prod down-local-prod smoke-local-prod bootstrap idp-prod-check idp-restrict-registration up up-d up-hot up-obs down down-v logs ps db-apply opa-test opa-revision test test-mcp test-shared test-pipeline test-ingestion test-ui test-scripts lint typecheck format smoke smoke-cloud smoke-obs smoke-obs-negative e2e e2e-ui hydration-stress ingest-git backfill-descriptions backfill-understanding storybook storybook-a11y check-agent-guides check-docs check-dashboards check-alerts check-roadmap check-ui-guide screenshots check-service-env check-local-prod openspec-validate secrets-scan ci ci-static ci-stack api-key demo-up demo-seed demo-reset demo-smoke demo-corpus-smoke test-bench check-bench-workflows bench bench-report bench-target bench-public bench-public-report
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -310,6 +310,21 @@ check-agent-guides: ## Fail if the AGENTS.md / CLAUDE.md / .cursor/rules/opencg.
 
 check-docs: ## Check README.md, CONTRIBUTING.md and docs/*.md against docs/STYLE.md
 	python3 scripts/check-docs.py
+
+BASE ?= origin/development
+
+check-ui-guide: ## Fail if the branch changes admin UI pages or components without updating docs/ADMIN_UI.md (BASE=origin/development)
+	python3 scripts/check-ui-guide.py --base $(BASE)
+
+screenshots: ## Regenerate docs/images/admin-ui/*.png from a running, seeded demo stack (make demo-up && make demo-seed first)
+	@. ./scripts/keycloak-env.sh; \
+	ui_port="$${OPENCG__ADMIN_UI__HOST_PORT:-$$(kenv_get .env OPENCG__ADMIN_UI__HOST_PORT 2>/dev/null)}"; \
+	api_port="$${OPENCG__PIPELINE__HOST_PORT:-$$(kenv_get .env OPENCG__PIPELINE__HOST_PORT 2>/dev/null)}"; \
+	curl -fsS -o /dev/null "http://localhost:$${ui_port:-3000}/" && curl -fsS -o /dev/null "http://localhost:$${api_port:-8000}/readyz" \
+	  || { echo '✗ the demo stack is not reachable (admin UI and pipeline); run: make demo-up && make demo-seed' >&2; exit 1; }; \
+	test -f demo/.corpus/.seeded \
+	  || { echo '✗ the Juniper Bay corpus is not loaded; run: make demo-up && make demo-seed CORPUS=juniper-bay' >&2; exit 1; }
+	pnpm --filter @opencg/admin-ui exec playwright test -c playwright.screenshots.config.ts
 
 check-roadmap: ## Fail if ROADMAP.md is malformed or out of step with openspec/changes/
 	python3 scripts/check-roadmap.py
