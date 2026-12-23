@@ -404,6 +404,8 @@ services:
       # The answer sandbox (POST /sandbox/chat) calls providers.chat itself.
       OPENCG__PROVIDERS__CHAT__API_KEY:
       OPENCG__PROVIDERS__CHAT__ADAPTER:
+      # The sandbox's catalogue of chat models; per-model keys go in a compose override.
+      OPENCG__PROVIDERS__CHAT_MODELS:
       OPENCG__SANDBOX__ENABLED:
       OPENCG__SANDBOX__TURNS_PER_HOUR:
       OPENCG__SANDBOX__MAX_TOOL_CALLS:

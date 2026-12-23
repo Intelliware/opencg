@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react";
 
 import { AgentRunForm, AGENT_EXAMPLES, DEFAULT_AGENTS } from "./AgentRunForm";
+import { MODELS, MODELS_ONE_UNAVAILABLE, ONE_MODEL } from "./fixtures-sandbox";
 
 const meta: Meta<typeof AgentRunForm> = {
   title: "Admin/AgentRunForm",
@@ -22,3 +23,8 @@ export const NoAgents: Story = { args: { agents: [] } };
 export const AtTheLimit: Story = {
   args: { agents: Array.from({ length: 20 }, (_, i) => ({ name: `agent-${i + 1}`, description: "Does one thing." })) },
 };
+/** The shared model picker: several models, one, one unavailable, and while running. */
+export const WithModels: Story = { args: { models: MODELS, modelId: "gemma_cloud", onModelChange: () => {} } };
+export const OneModel: Story = { args: { models: ONE_MODEL, modelId: "gemma_cloud" } };
+export const OneModelUnavailable: Story = { args: { models: MODELS_ONE_UNAVAILABLE, modelId: "gemma_cloud", onModelChange: () => {} } };
+export const RunningWithModels: Story = { args: { models: MODELS, modelId: "qwen_local", running: true, goal: AGENT_EXAMPLES[0].goal } };

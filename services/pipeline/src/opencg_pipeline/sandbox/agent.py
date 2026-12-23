@@ -343,6 +343,8 @@ async def run_agent(
     graph_lookup: LinkLookup | None = None,
     tracer: trace.Tracer | None = None,
     clock: Callable[[], float] = time.monotonic,
+    model_id: str | None = None,
+    model_label: str | None = None,
 ) -> AsyncIterator[Event]:
     """Yield `(event name, payload)` pairs; the first is `start`, the last `report` or `error`."""
     span = (
@@ -375,6 +377,8 @@ async def run_agent(
             correlation_id=correlation_id,
             think=think,
             clock=clock,
+            model_id=model_id,
+            model_label=model_label,
         ):
             if event[0] == "report":
                 outcome = event[1].outcome  # type: ignore[attr-defined]
@@ -398,6 +402,8 @@ async def _run(
     correlation_id: str,
     think: bool,
     clock: Callable[[], float],
+    model_id: str | None = None,
+    model_label: str | None = None,
 ) -> AsyncIterator[Event]:
     chat = session.chat
     window = session.window
@@ -413,6 +419,8 @@ async def _run(
             correlation_id=correlation_id,
             model=chat.model,
             provider=chat.provider,
+            id=model_id,
+            label=model_label,
             prompt_version=AGENT_PROMPT_VERSION,
             reasoning_requested=think,
             tools=offered_all,

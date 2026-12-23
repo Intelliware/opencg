@@ -54,6 +54,8 @@ Before your first question the page offers three examples. Pick one, or write yo
 - **Already running:** you can have one question in flight at a time.
 - **The model didn't answer:** the provider failed or timed out. Ask again.
 
+Under the question box, a **Model** menu lists the chat models your administrator has made available to you. It starts on the default; pick another before you ask, and each answer shows the name of the model that wrote it. A model that can't be used is greyed out with the reason. With only one model, the page shows its name instead of a menu. The choice lasts for the tab and is not saved.
+
 Answers are plain text. Markup in an answer shows as characters, never as formatting or links. Answers come from a model and can be wrong, so check the sources.
 
 Each answer has an inspector with four tabs. On a phone it opens as a full-screen sheet from the **Inspect** button.
@@ -90,6 +92,8 @@ Beside the map, a list of the same concepts works with the keyboard; each entry 
 ## Running an agent
 
 The Agent page simulates the orchestrator agent that would sit outside openCG: it takes a goal, finds the right context in openCG and turns it into a plan of work for other agents. Use it to see how well openCG's context serves such an orchestrator. The lookups are real. The actions are simulated and never executed.
+
+The run form has the same **Model** menu as Chat, and the plan's header shows which model produced it.
 
 A banner on the page says so. Here is what is real and what isn't:
 

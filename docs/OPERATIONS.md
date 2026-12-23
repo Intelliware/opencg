@@ -583,6 +583,34 @@ Each user can have one question in flight; a second gets `409 sandbox_busy` unti
 
 Cost: a question with four retrievals of 4,000 tokens each sends about 20,000 input tokens to the chat model, a few US cents on Ollama Cloud. Every model call counts in `opencg_tokens_total{stage="sandbox_answer"}` and `opencg_cost_usd_total`, and each question in `opencg_sandbox_turns_total{outcome}` (`answered`, `abstained`, `error`, `rate_limited`). The observability overlay's Requests dashboard has an Answer sandbox row.
 
+### Choosing chat models
+
+By default the sandbox offers one model, the one set in `providers.chat`. To let people choose, list several under `providers.chat_models` in `opencg.yaml`. Each entry has an ID (lowercase letters, digits and underscores), a label people see, and the same endpoint fields as `providers.chat`:
+
+```yaml
+providers:
+  chat_models:
+    gemma_cloud:
+      label: Gemma 4 31B (Ollama Cloud)
+      provider: ollama-cloud
+      base_url: https://ollama.com
+      model: gemma4:31b
+      default: true
+    qwen_local:
+      label: Qwen 3 14B (local)
+      provider: ollama
+      base_url: http://ollama:11434
+      model: qwen3:14b
+      tenants: [default]
+```
+
+- **Keys come from the environment**, one per entry, so they never sit in the file: `OPENCG__PROVIDERS__CHAT_MODELS__GEMMA_CLOUD__API_KEY`.
+- **Tenants:** an entry with a `tenants` list is offered only to those tenants; with no list it is offered to all. A tenant's default is the entry marked `default: true` that it may use, or else the first it may use. The pipeline refuses to start if one tenant could see two defaults.
+- **Availability:** at start-up the pipeline reads each model's capabilities. A model that reports no tool calling, or whose endpoint or key is missing, is listed but cannot be chosen. A model whose capability read fails stays available, with reasoning text off. Restart the pipeline to re-read them.
+- **Who may choose:** `GET /sandbox/models` is open to anyone allowed `sandbox.chat` or `sandbox.agent`, so the picker works on whichever page a person can use. The same model list applies to Chat and Agent.
+- **What a hosted model receives:** the question or goal, and the fragments the person may read, as with any chat model. Use `tenants` to keep a hosted model away from a tenant whose data must stay local.
+- **Cost:** people can pick a dearer model, so check the per-model split in `opencg_tokens_total{stage="sandbox_answer"}` and `opencg_cost_usd_total`. A model without a price shows its cost as unpriced, not zero. Rate limits count per person across all models.
+
 ### Agent runs
 
 The same page group has an agent: `POST /sandbox/agent` (see [`API.md`](./API.md#agent-runs)) lets the chat model work towards a goal with the same tools, as the signed-in user. It needs the same chat provider as above. The OPA action is `sandbox.agent`, granted to `reader` and `admin` by default in `infra/opa/data/opencg.json`; narrow it the same way as `sandbox.chat`, then run `make opa-revision && make opa-test`.

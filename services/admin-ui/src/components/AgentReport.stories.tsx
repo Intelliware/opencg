@@ -16,3 +16,6 @@ export const CannotComplete: Story = {
 export const BudgetReached: Story = { args: { report: { ...AGENT_REPORT, budget_reached: true } } };
 export const OrchestrationPlan: Story = { args: { known: new Set(["F1", "F2", "F4", "N1", "N2"]) } };
 export const NoWorkItems: Story = { args: { report: { ...AGENT_REPORT, work_items: [], outcome: "cannot_complete" } } };
+
+/** The report header names the model that planned the run. */
+export const WithModelLabel: Story = { args: { modelLabel: "Qwen 3 14B (local)" } };
