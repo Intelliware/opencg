@@ -27,7 +27,7 @@ A preview taken on 2026-12-11 from `main` against a dev stack shows why the scre
 
   It runs on demand, not in CI, because it needs the demo corpus and a signed-in stack.
 - **The rule**, in the agent guides (`AGENTS.md` and its three copies), `CONTRIBUTING.md` and the pull request template: a pull request that changes what an admin UI page shows or does updates `docs/ADMIN_UI.md` and reruns `make screenshots` in the same pull request.
-- **A CI check, `scripts/check-ui-guide.py`**, run in the `static` job on pull requests. It fails when the diff against the base branch changes admin UI pages or components (`services/admin-ui/src/app/**` or `src/components/**`, excluding tests and stories) but neither `docs/ADMIN_UI.md` nor `docs/images/admin-ui/`. A commit on the branch with the trailer `UI-guide: unchanged (<reason>)` waives it, for refactors that change nothing visible.
+- **A CI check, `scripts/check-ui-guide.py`**, run in the `static` job on pull requests. It fails when the diff against the base branch changes admin UI pages or components (`services/admin-ui/src/app/**` or `src/components/**`, excluding `src/app/api/**` route handlers, tests and stories) but neither `docs/ADMIN_UI.md` nor `docs/images/admin-ui/`. A commit with the trailer `UI-guide: unchanged (<reason>)` waives the UI files changed by the branch's own commits up to that commit, for refactors that change nothing visible; later UI changes need a guide update or a new waiver.
 - **`docs/STYLE.md` and `scripts/check-docs.py`**: the README outline gains `See it in action`, and image size is checked for `docs/images/`.
 
 ## Capabilities

@@ -1,7 +1,7 @@
 ## 1. Roadmap and approval
 
 - [x] 1.1 Add `add-admin-ui-guide` to the Now band of `ROADMAP.md`, Status `proposed`, Owner `emphilip`; `make check-roadmap` passes
-- [x] 1.2 Owner approves the proposal; set the item to `in-progress`; record the answers to the open questions. Approved 2026-12-11 (owner: "Approve, but wait for the redesign"): open question 1 is answered **yes**, so implementation starts after `redesign-admin-ui` (#19) merges and the first screenshots show the new UI; the other open questions take the defaults in design.md.
+- [x] 1.2 Owner approves the proposal; set the item to `in-progress`; record the answers to the open questions. The item is now `in-progress` and #19 merged 2026-12-11. Approved 2026-12-11 (owner: "Approve, but wait for the redesign"): open question 1 is answered **yes**, so implementation starts after `redesign-admin-ui` (#19) merges and the first screenshots show the new UI; the other open questions take the defaults in design.md.
 
 ## 2. Screenshot script
 
@@ -19,8 +19,8 @@
 
 ## 4. The rule and its check
 
-- [ ] 4.1 `scripts/check-ui-guide.py` (D3) with tests: UI change without guide (fail), with guide (pass), tests and stories only (pass), waiver trailer with reason (pass), waiver without reason (fail)
-- [ ] 4.2 `Makefile`: `check-ui-guide` (`BASE=` defaulting to `origin/main`); CI `static` job step on `pull_request` with `fetch-depth: 0`
+- [ ] 4.1 `scripts/check-ui-guide.py` (D3) with tests: UI change without guide (fail), with guide (pass), tests and stories only (pass), waiver trailer with reason (pass), route handlers under `src/app/api/` only (pass), waiver without reason (fail), waiver commit followed by a later commit that edits a page with no guide change (fail, names the file), merged-in base commits never counted
+- [ ] 4.2 `Makefile`: `check-ui-guide` (`BASE=` defaulting to `origin/development`; CI passes the pull request's base ref); CI `static` job step on `pull_request` with `fetch-depth: 0`
 - [ ] 4.3 The rule in `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/opencg.mdc` and `.github/copilot-instructions.md` (identical; `make check-agent-guides`), in `CONTRIBUTING.md` and in `.github/pull_request_template.md`
 
 ## 5. Verify and ship

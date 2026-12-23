@@ -279,17 +279,17 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 
 ### add-admin-ui-guide
 
-- **Status:** proposed
+- **Status:** in-progress
 - **Size:** M
 - **Capabilities:** release-readiness
 - **Depends on:** none
-- **Source:** owner request (2026-12-11); approved 2026-12-11 to be built after the admin UI redesign (#19) merges
+- **Source:** owner request (2026-12-11); approved 2026-12-11; the admin UI redesign (#19) merged 2026-12-11, so the build can start
 - **Owner:** `emphilip`
 - **Change:** [proposal](./openspec/changes/add-admin-ui-guide/proposal.md)
 
 **Problem:** the README lists the admin UI's routes but shows none of it, so a newcomer never sees the audit trail, the knowledge graph or entity lineage. Hand-taken screenshots would go stale as the admin UI changes.
 
-**Scope:** a `See it in action` README section and a page-by-page `docs/ADMIN-UI.md` guide with screenshots; `make screenshots`, which regenerates them from a signed-in demo stack under fixed conditions; and a rule, checked in CI on pull requests, that a change to admin UI pages or components updates the guide, with a commit trailer to waive it for invisible changes.
+**Scope:** a `See it in action` README section and the existing `docs/ADMIN_UI.md` guide, extended page by page with screenshots; `make screenshots`, which regenerates them from a signed-in demo stack under fixed conditions; and a rule, checked in CI on pull requests, that a change to admin UI pages or components updates the guide, with a commit trailer to waive it for invisible changes.
 
 ### run-live-stack-checks
 

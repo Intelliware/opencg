@@ -36,16 +36,16 @@ The README gets `## See it in action` with four to six screenshots, and the page
 - **Conditions:** viewport 1440 × 900, `deviceScaleFactor` 2, `colorScheme: "light"`, `reducedMotion: "reduce"`, a fixed `timezoneId` and `locale`, and network idle plus each page's ready marker before capture. The graph map waits for its layout to settle and frames a chosen concept at depth 2.
 - **Choosing records:** by stable content, never by ID: a query is created by the script itself through the pipeline (a fixed question as a fixed persona) and found by its query text; an entity is found by title ("Personal Banking Fee Guide"); a concept by name. So the script runs on any fresh demo stack.
 - **Output:** `docs/images/admin-ui/<page>.png`, overwritten. The script fails if any page shows an error state, a 404, or the unauthenticated banner.
-- **Size:** PNGs above 600 KB fail `make check-docs`. If 2× scale exceeds it, the script captures at 1.5×.
+- **Size:** PNGs above 600 KB fail `make check-docs`. The scale is fixed at 2×; the script never falls back to a lower one. If a PNG is too large, crop or reframe that page's shot.
 
 **Alternatives:** hand-taken screenshots (stale and inconsistent); screenshots in CI (the CI stack has no corpus and no chat key, so pages would be nearly empty).
 
 ### D3. The rule, and how it is checked
 
 - **Written rule:** the agent guides, `CONTRIBUTING.md` ("Changing the admin UI") and the pull request template get one line: a pull request that changes what an admin UI page shows or does updates `docs/ADMIN_UI.md` and reruns `make screenshots`.
-- **Check:** `scripts/check-ui-guide.py --base <ref>` lists files changed since the merge base. If any match `services/admin-ui/src/app/**` or `services/admin-ui/src/components/**`, other than `*.test.*`, `*.stories.*` and `__tests__/`, then `docs/ADMIN_UI.md` or a file under `docs/images/admin-ui/` must also change. Otherwise it fails with the list of UI files and the fix.
-- **Waiver:** a commit on the branch whose message has the trailer `UI-guide: unchanged (<reason>)` passes the check. The reason is required and printed in the job log.
-- **CI:** a step in the `static` job on `pull_request` events, after `actions/checkout` with `fetch-depth: 0`, comparing with `origin/${{ github.base_ref }}`. On `push` and `schedule` it doesn't run. `make check-ui-guide BASE=origin/main` runs it locally.
+- **Check:** `scripts/check-ui-guide.py --base <ref>` lists files changed since the merge base. If any match `services/admin-ui/src/app/**` or `services/admin-ui/src/components/**` (`globals.css` lives in `src/app/`, so styles are covered), other than `services/admin-ui/src/app/api/**` (server route handlers that proxy to the pipeline; nothing visible), `*.test.*`, `*.stories.*` and `__tests__/`, then `docs/ADMIN_UI.md` or a file under `docs/images/admin-ui/` must also change. Otherwise it fails with the list of UI files and the fix.
+- **Waiver:** a commit whose message has the trailer `UI-guide: unchanged (<reason>)` waives the UI files changed by the branch's own non-merge commits up to and including the most recent such commit. UI files changed by later commits need a guide update or a new waiver. "Branch's own commits" means `git log --no-merges --not <base>`, so commits brought in by merging the base branch never count. The reason is required and printed in the job log.
+- **CI:** a step in the `static` job on `pull_request` events, after `actions/checkout` with `fetch-depth: 0`, comparing with `origin/${{ github.base_ref }}`. On `push` and `schedule` it doesn't run. `make check-ui-guide` runs it locally with `BASE=origin/development` by default (pull requests target `development`; CI uses the pull request's real base ref).
 
 **Rationale:** the owner asked for a rule; a rule nobody checks decays. A path-based check is cheap and predictable, and the waiver keeps refactors from being blocked.
 
