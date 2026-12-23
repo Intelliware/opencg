@@ -5,7 +5,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { type VectorSearchResult, getReadyz, vectorSearch } from "@/lib/api";
 import { PipelineAuthError } from "@/lib/auth/errors";
 import { pageRead } from "@/lib/auth/interrupts";
-import { isOwnNavigation } from "@/lib/auth/request";
+import { currentSession, isOwnNavigation } from "@/lib/auth/request";
 import { PAGES } from "@/lib/pages";
 import { VECTOR_SEARCH_FAILED, VECTOR_TOP_K } from "@/lib/search";
 
@@ -46,13 +46,19 @@ export default async function VectorsPage({ searchParams }: { searchParams: Prom
   const held = Boolean(query) && !(await isOwnNavigation());
   // The readyz shows the active embedding model in the header before any
   // client-side request fires.
-  const [readyz, initial] = await Promise.all([getReadyz(), query && !held ? firstSearch(query) : null]);
+  const [readyz, initial, session] = await Promise.all([
+    getReadyz(),
+    query && !held ? firstSearch(query) : null,
+    currentSession(),
+  ]);
+  // The caller's own tenant (oidc), else the deployment tenant `/readyz` reports (none mode).
+  const tenant = session?.tenant ?? readyz?.tenant ?? "?";
   return (
     <>
       <PageHeader {...PAGES.vectors} />
       {/* Below the header and wrapping, so long model names never widen the page. */}
       <p className="mb-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        <span>tenant: {readyz?.tenant ?? "?"}</span>
+        <span>tenant: {tenant}</span>
         <span className="break-all">
           model: <code>{readyz?.embedding_model ?? "unknown"}</code>
         </span>

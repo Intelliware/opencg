@@ -168,7 +168,7 @@ class OssieStoreMixin:
         async with self._require_pool().acquire() as conn:
             row = await conn.fetchrow(
                 """
-                SELECT entity_id::text, source, source_uri, classification
+                SELECT entity_id::text, tenant, source, source_uri, classification
                 FROM opencg.entity
                 WHERE tenant = $1 AND source = $2 AND source_uri = $3
                 """,
@@ -246,7 +246,8 @@ class OssieStoreMixin:
                 WHERE tenant = $1
                   AND (dedupe_key = ANY($2::text[])
                     OR concept_id IN (
-                      SELECT concept_id FROM opencg.concept_source WHERE entity_id = $3))
+                      SELECT concept_id FROM opencg.concept_source
+                      WHERE tenant = $1 AND entity_id = $3))
                 ORDER BY concept_id
                 FOR UPDATE
                 """,
@@ -254,16 +255,25 @@ class OssieStoreMixin:
                 [c.key for c in plan.concepts],
                 entity_id,
             )
-            before = await _contribution(conn, entity_id)
-            await conn.execute("DELETE FROM opencg.concept_source WHERE entity_id = $1", entity_id)
+            before = await _contribution(conn, tenant, entity_id)
             await conn.execute(
-                "DELETE FROM opencg.relationship_evidence "
-                "WHERE entity_id = $1 AND extractor_version LIKE $2",
+                "DELETE FROM opencg.concept_source WHERE tenant = $2 AND entity_id = $1",
                 entity_id,
-                _OWN_EVIDENCE,
+                tenant,
             )
             await conn.execute(
-                "DELETE FROM opencg.concept_link_evidence WHERE entity_id = $1", entity_id
+                "DELETE FROM opencg.relationship_evidence ev USING opencg.entity e "
+                "WHERE e.entity_id = ev.entity_id AND e.tenant = $3 "
+                "AND ev.entity_id = $1 AND ev.extractor_version LIKE $2",
+                entity_id,
+                _OWN_EVIDENCE,
+                tenant,
+            )
+            await conn.execute(
+                "DELETE FROM opencg.concept_link_evidence ev USING opencg.entity e "
+                "WHERE e.entity_id = ev.entity_id AND e.tenant = $2 AND ev.entity_id = $1",
+                entity_id,
+                tenant,
             )
             writer = _Writer(
                 conn,
@@ -373,21 +383,29 @@ async def _upsert_entity(
     )
 
 
-async def _contribution(conn: Any, entity_id: str) -> dict[str, set[str]]:
+async def _contribution(conn: Any, tenant: str, entity_id: str) -> dict[str, set[str]]:
     """What the entity contributed before this import: concept, edge and link ids."""
     concepts = await conn.fetch(
-        "SELECT concept_id::text FROM opencg.concept_source WHERE entity_id = $1", entity_id
+        "SELECT concept_id::text FROM opencg.concept_source WHERE tenant = $2 AND entity_id = $1",
+        entity_id,
+        tenant,
     )
     # Only the importer's own evidence: the name matcher also cites the model's
     # entity, for `implemented_by` edges this import must neither drop nor count.
     edges = await conn.fetch(
-        "SELECT DISTINCT edge_id::text FROM opencg.relationship_evidence "
-        "WHERE entity_id = $1 AND extractor_version LIKE $2",
+        "SELECT DISTINCT ev.edge_id::text FROM opencg.relationship_evidence ev "
+        "JOIN opencg.entity e ON e.entity_id = ev.entity_id "
+        "WHERE e.tenant = $3 AND ev.entity_id = $1 AND ev.extractor_version LIKE $2",
         entity_id,
         _OWN_EVIDENCE,
+        tenant,
     )
     links = await conn.fetch(
-        "SELECT link_id::text FROM opencg.concept_link_evidence WHERE entity_id = $1", entity_id
+        "SELECT ev.link_id::text FROM opencg.concept_link_evidence ev "
+        "JOIN opencg.entity e ON e.entity_id = ev.entity_id "
+        "WHERE e.tenant = $2 AND ev.entity_id = $1",
+        entity_id,
+        tenant,
     )
     return {
         "concepts": {r["concept_id"] for r in concepts},

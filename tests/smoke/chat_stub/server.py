@@ -10,6 +10,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 _lock = threading.Lock()
 _stats = {"requests": 0}
+# The two models the smoke catalogue offers (add-chat-model-selection). Both answer
+# identically; the per-model count in /stats shows which one a request reached.
+MODELS = ("smoke-chat", "smoke-chat-alt")
+_by_model: dict[str, int] = {}
 
 
 def build_content(user_text: str) -> str:
@@ -205,12 +209,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/stats":
             with _lock:
                 count = _stats["requests"]
-            self._json(200, {"chat_requests": count})
+            self._json(200, {"chat_requests": count, "by_model": dict(_by_model)})
             return
         self._json(404, {"error": "not found"})
 
     def do_POST(self) -> None:
         if self.path == "/api/show":
+            length = int(self.headers.get("content-length", "0"))
+            shown = json.loads(self.rfile.read(length) or b"{}")
+            name = shown.get("model") or shown.get("name")
+            if name not in MODELS:
+                self._json(404, {"error": f"model '{name}' not found"})
+                return
             self._json(200, {"capabilities": ["completion", "tools"]})
             return
         if self.path != "/api/chat":
@@ -227,8 +237,13 @@ class Handler(BaseHTTPRequestHandler):
             ),
             "",
         )
+        model = request.get("model", "smoke-chat")
+        if model not in MODELS:
+            self._json(404, {"error": f"model '{model}' not found"})
+            return
         with _lock:
             _stats["requests"] += 1
+            _by_model[model] = _by_model.get(model, 0) + 1
         message = (
             agent_message(request)
             or sandbox_message(request)
@@ -242,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(
             200,
             {
-                "model": request.get("model", "smoke-chat"),
+                "model": model,
                 "message": message,
                 "done": True,
                 "prompt_eval_count": 17,

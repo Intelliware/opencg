@@ -223,7 +223,7 @@ OPENCG__AUTH__OIDC__ISSUER=https://login.microsoftonline.com/<tenant-id>/v2.0
 OPENCG__AUTH__OIDC__AUDIENCE=opencg            # the `aud` your IdP puts in access tokens
 OPENCG__AUTH__OIDC__PRINCIPAL_CLAIM=preferred_username   # falls back to `sub`
 OPENCG__AUTH__OIDC__ROLES_CLAIM=roles          # dotted path: realm_access.roles, groups, ...
-OPENCG__AUTH__OIDC__TENANT_CLAIM=              # empty = OPENCG__TENANT; when set, tokens without it get 401
+OPENCG__AUTH__OIDC__TENANT_CLAIM=              # empty = OPENCG__TENANT; when set, tokens without it get 401, and its value must be in OPENCG__TENANCY__TENANTS
 OPENCG__ADMIN_UI__OIDC__CLIENT_ID=<admin UI client id>
 OPENCG__ADMIN_UI__OIDC__CLIENT_SECRET=<secret>
 OPENCG__ADMIN_UI__PUBLIC_URL=https://opencg-admin.example.com
@@ -308,6 +308,18 @@ The names are the active lines in `.env.keycloak.example`: `OPENCG__KEYCLOAK__DB
 
 Rollback: on the previous version of openCG, restore `.env` with `cp -p .env.bak-keycloak-split .env.bak-restore && mv -f .env.bak-restore .env`, which also works when `.env` is read-only (or put the lines back by hand), and delete `.env.keycloak`. Your catalogue data is untouched. With the bundled Keycloak, step 6 may have created the `keycloak` role and database in Postgres if they were missing, and it always sets that role's password to the one in `.env.keycloak`. Rolling back leaves both in place, which is harmless: the previous version uses the same role, database and password.
 
+## Tenants
+
+A tenant is one organisation's slice of a shared deployment. Every catalogue row, vector, concept, edge and audit row belongs to exactly one tenant, and a caller sees only their own tenant's data: another tenant's items answer as if they did not exist.
+
+1. List the tenants your deployment serves in `OPENCG__TENANCY__TENANTS`, comma-separated (a single name needs no comma). It defaults to `OPENCG__TENANT`, which must be in the list.
+2. In `oidc` mode, set `OPENCG__AUTH__OIDC__TENANT_CLAIM` to the claim that holds each caller's tenant. A token naming a tenant that is not listed gets `403 tenant_unknown`, so a deployment that already set the claim must list its tenants before it upgrades.
+3. Ingest for a tenant with the CLI's `--tenant` option (it must be listed, and defaults to `OPENCG__TENANT`); `POST /run/git` uses the caller's tenant.
+
+The relationship vocabulary is shared by the whole deployment, so only the deployment tenant can change it (`403 vocab_deployment_only` for anyone else). The bundled Keycloak realm puts every dev user in `default`; it has no second tenant yet.
+
+Vectors need no re-ingest: every point already carries its `tenant`, and the pipeline adds a tenant index to each collection when it starts. A point with no `tenant` can no longer be found.
+
 ## Configuration
 
 A single `opencg.yaml` file is the source of truth. Environment variables override file values using the convention `OPENCG__<SECTION>__<KEY>` (double underscore separates nesting levels). Copy `.env.example` to `.env` and edit it.
@@ -329,7 +341,8 @@ The bundled Keycloak's secrets go in a second file, `.env.keycloak`, which reach
 
 | Key | Default | Notes |
 |---|---|---|
-| `OPENCG__TENANT` | `default` | Single-tenant deploy slug. |
+| `OPENCG__TENANT` | `default` | The deployment tenant: the one `none` mode serves, the one the shared relationship vocabulary belongs to, and the default for ingestion's `--tenant`. |
+| `OPENCG__TENANCY__TENANTS` | `OPENCG__TENANT` | The tenants this deployment serves, comma-separated. Must include `OPENCG__TENANT`. A caller whose token names any other tenant gets `403 tenant_unknown`. See [Tenants](#tenants). |
 | `OPENCG__IDENTITY__PRINCIPAL` | `local-dev` | Stubbed identity. Replace before any non-dev deploy. |
 | `OPENCG__IDENTITY__ROLES` | `admin,reader` | Comma-separated list. |
 | `OPENCG__POSTGRES__USER` / `__PASSWORD` / `__DB` | `opencg` / `opencg` / `opencg` | Compose creates the database with these and derives `OPENCG__POSTGRES__URL` from them. **Change the password** for anything beyond local use. It only takes effect when the volume is first created, so change it before the first `make up-d`, or run `make down-v`. |
@@ -569,6 +582,34 @@ Without a chat provider, or with `OPENCG__SANDBOX__ENABLED=false`, the route ret
 Each user can have one question in flight; a second gets `409 sandbox_busy` until the first ends, or after two minutes if the stream was cut. If Valkey is unreachable the sandbox refuses questions rather than run without limits.
 
 Cost: a question with four retrievals of 4,000 tokens each sends about 20,000 input tokens to the chat model, a few US cents on Ollama Cloud. Every model call counts in `opencg_tokens_total{stage="sandbox_answer"}` and `opencg_cost_usd_total`, and each question in `opencg_sandbox_turns_total{outcome}` (`answered`, `abstained`, `error`, `rate_limited`). The observability overlay's Requests dashboard has an Answer sandbox row.
+
+### Choosing chat models
+
+By default the sandbox offers one model, the one set in `providers.chat`. To let people choose, list several under `providers.chat_models` in `opencg.yaml`. Each entry has an ID (lowercase letters, digits and underscores), a label people see, and the same endpoint fields as `providers.chat`:
+
+```yaml
+providers:
+  chat_models:
+    gemma_cloud:
+      label: Gemma 4 31B (Ollama Cloud)
+      provider: ollama-cloud
+      base_url: https://ollama.com
+      model: gemma4:31b
+      default: true
+    qwen_local:
+      label: Qwen 3 14B (local)
+      provider: ollama
+      base_url: http://ollama:11434
+      model: qwen3:14b
+      tenants: [default]
+```
+
+- **Keys come from the environment**, one per entry, so they never sit in the file: `OPENCG__PROVIDERS__CHAT_MODELS__GEMMA_CLOUD__API_KEY`.
+- **Tenants:** an entry with a `tenants` list is offered only to those tenants; with no list it is offered to all. A tenant's default is the entry marked `default: true` that it may use, or else the first it may use. The pipeline refuses to start if one tenant could see two defaults.
+- **Availability:** at start-up the pipeline reads each model's capabilities. A model that reports no tool calling, or whose endpoint or key is missing, is listed but cannot be chosen. A model whose capability read fails stays available, with reasoning text off. Restart the pipeline to re-read them.
+- **Who may choose:** `GET /sandbox/models` is open to anyone allowed `sandbox.chat` or `sandbox.agent`, so the picker works on whichever page a person can use. The same model list applies to Chat and Agent.
+- **What a hosted model receives:** the question or goal, and the fragments the person may read, as with any chat model. Use `tenants` to keep a hosted model away from a tenant whose data must stay local.
+- **Cost:** people can pick a dearer model, so check the per-model split in `opencg_tokens_total{stage="sandbox_answer"}` and `opencg_cost_usd_total`. A model without a price shows its cost as unpriced, not zero. Rate limits count per person across all models.
 
 ### Agent runs
 
@@ -1491,6 +1532,7 @@ The service name is a stream label; `trace_id`, `span_id`, `correlation_id` and 
 | `opencg_retrieval_superseded_total` | `tenant`, `action` (`excluded`, `demoted`) | pipeline |
 | `opencg_intent_classifications_total` | `tenant`, `intent` (a label, or `none`), `outcome` (`classified`, `rule`, `skipped_long`, `fallback_timeout`, `fallback_error`, `fallback_invalid`) | pipeline |
 | `opencg_retrieval_coverage_total` | `tenant`, `level` (`strong`, `partial`, `weak`, `none`, `unavailable`) | pipeline |
+| `opencg_wrong_tenant_hits_total` | `stage` | pipeline |
 | `opencg_structured_routing_total` | `tenant`, `outcome` (`suggested`, `forwarded`, `no_credential`, `failed`, `denied`, `policy_unavailable`) | pipeline |
 | `opencg_ossie_imports_total` | `outcome` (`imported`, `unchanged`, `rejected`, `error`) | pipeline |
 

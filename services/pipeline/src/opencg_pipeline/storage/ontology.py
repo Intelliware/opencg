@@ -268,12 +268,14 @@ class OntologyStoreMixin:
                     """
                     SELECT ev.link_id::text, ev.entity_id::text, ev.entity_content_hash,
                            ev.entity_classification, ev.created_at,
-                           e.content_hash, e.classification, e.source, e.source_uri
+                           e.content_hash, e.classification, e.source, e.source_uri,
+                           e.tenant AS entity_tenant
                     FROM opencg.concept_link_evidence ev
                     JOIN opencg.entity e ON e.entity_id = ev.entity_id
-                    WHERE ev.link_id = ANY($1::uuid[])
+                    WHERE e.tenant = $1 AND ev.link_id = ANY($2::uuid[])
                     """,
-                    link_ids,
+                    tenant,
+                    list(out["links"]),
                 )
                 out["link_evidence"] = [dict(r) for r in evidence]
                 entity_ids.extend(
@@ -311,12 +313,15 @@ class OntologyStoreMixin:
                            i.parent_entity_id::text, i.element_kind, i.element_id,
                            e.entity_id IS NOT NULL AS entity_exists,
                            e.classification AS current_classification,
-                           e.source AS current_source, e.source_uri AS current_source_uri
+                           e.source AS current_source, e.source_uri AS current_source_uri,
+                           e.tenant AS current_tenant, p.tenant AS tenant
                     FROM opencg.graph_provenance_input i
+                    JOIN opencg.graph_provenance p ON p.provenance_id = i.provenance_id
                     LEFT JOIN opencg.entity e ON e.entity_id = i.entity_id
-                    WHERE i.provenance_id = ANY($1::bigint[])
+                    WHERE p.tenant = $1 AND i.provenance_id = ANY($2::bigint[])
                     ORDER BY i.provenance_id, i.input_id
                     """,
+                    tenant,
                     sorted(pids),
                 )
                 out["inputs"] = {p: [] for p in pids}
@@ -325,7 +330,7 @@ class OntologyStoreMixin:
             if entity_ids:
                 rows = await conn.fetch(
                     """
-                    SELECT entity_id::text, classification, source, source_uri, title,
+                    SELECT entity_id::text, tenant, classification, source, source_uri, title,
                            tombstoned_at, content_hash
                     FROM opencg.entity WHERE tenant = $1 AND entity_id = ANY($2::uuid[])
                     """,
@@ -349,10 +354,11 @@ class OntologyStoreMixin:
         labels = await conn.fetch(
             f"""
             SELECT {_LABEL_COLUMNS} FROM opencg.kind_label l
-            WHERE l.kind_id = ANY($1::uuid[])
+            WHERE l.tenant = $1 AND l.kind_id = ANY($2::uuid[])
             ORDER BY l.created_at, l.label_id
             """,
-            kind_ids,
+            tenant,
+            [k for k in kind_ids if k in out["kinds"]],
         )
         for r in labels:
             out["labels"].setdefault(r["kind_id"], []).append(dict(r))
@@ -366,7 +372,7 @@ class OntologyStoreMixin:
             FROM opencg.graph_provenance p
             CROSS JOIN LATERAL jsonb_array_elements_text(
               COALESCE(p.detail->'moved_label_ids', '[]'::jsonb)) AS m(label_id)
-            JOIN opencg.kind_label l ON l.label_id = m.label_id::uuid
+            JOIN opencg.kind_label l ON l.label_id = m.label_id::uuid AND l.tenant = p.tenant
             WHERE p.tenant = $1 AND p.target_kind = 'kind' AND p.activity = 'merge'
               AND p.target_id = ANY($2::text[])
             """,

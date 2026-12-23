@@ -17,7 +17,7 @@ Resolution (design D5), the same for every caller:
 
 A returned link row carries both endpoints' entity fields, the shape
 `policy.entitle_entities` takes (`entity_id`, `classification`, `source`,
-`source_uri`), so `add-graph-enriched-retrieval` can add them to its own single
+`source_uri`, `tenant`), so `add-graph-enriched-retrieval` can add them to its own single
 entitlement call and filter with `graph.document_links.visible_links`.
 """
 
@@ -30,7 +30,7 @@ from collections.abc import AsyncIterator, Iterable
 from typing import Any
 
 # Endpoint columns, prefixed `from_` (the declaring document) and `to_` (the target).
-_ENDPOINT = ("entity_id", "source", "source_uri", "title", "classification", "doc_id")
+_ENDPOINT = ("entity_id", "source", "source_uri", "title", "classification", "doc_id", "tenant")
 
 # The target of each current link of a declaring document `d`, resolved per D5.
 # Needs `cand` with columns link_id, link_type, declared_in, target_kind,
@@ -75,10 +75,10 @@ _SELECT_ENDPOINTS = """
   r.link_id::text, r.link_type, r.declared_in,
   f.entity_id::text AS from_entity_id, f.source AS from_source,
   f.source_uri AS from_source_uri, f.title AS from_title,
-  f.classification AS from_classification, f.metadata->>'doc_id' AS from_doc_id,
+  f.classification AS from_classification, f.tenant AS from_tenant, f.metadata->>'doc_id' AS from_doc_id,
   t.entity_id::text AS to_entity_id, t.source AS to_source,
   t.source_uri AS to_source_uri, t.title AS to_title,
-  t.classification AS to_classification, t.metadata->>'doc_id' AS to_doc_id
+  t.classification AS to_classification, t.tenant AS to_tenant, t.metadata->>'doc_id' AS to_doc_id
 """
 
 OUTGOING_SQL = f"""
@@ -88,6 +88,7 @@ WITH cand AS (
   JOIN opencg.document_link l
     ON l.source_entity_id = d.entity_id AND l.source_content_hash = d.content_hash
   WHERE d.tenant = $1
+    AND l.tenant = $1
     AND d.entity_id = ANY($2::uuid[])
     AND d.parent_entity_id IS NULL
     AND d.tombstoned_at IS NULL
@@ -194,24 +195,24 @@ def endpoint(row: dict[str, Any], side: str) -> dict[str, Any]:
 # --- Lookup reads (design D7) ------------------------------------------------
 
 DOCUMENT_COLUMNS = """
-  e.entity_id::text, e.source, e.source_uri, e.title, e.classification,
+  e.entity_id::text, e.tenant, e.source, e.source_uri, e.title, e.classification,
   e.content_hash, e.metadata->>'doc_id' AS doc_id
 """
 
 FIND_BY_ID_SQL = f"""
 SELECT {DOCUMENT_COLUMNS}, NULL::text AS via_chunk_id,
        NULL::text AS chunk_classification, NULL::text AS chunk_source,
-       NULL::text AS chunk_source_uri
+       NULL::text AS chunk_source_uri, NULL::text AS chunk_tenant
 FROM opencg.entity e
 WHERE e.tenant = $1 AND e.entity_id = $2::uuid
   AND e.parent_entity_id IS NULL AND e.tombstoned_at IS NULL
 UNION ALL
 SELECT {DOCUMENT_COLUMNS}, c.entity_id::text AS via_chunk_id,
        c.classification AS chunk_classification, c.source AS chunk_source,
-       c.source_uri AS chunk_source_uri
+       c.source_uri AS chunk_source_uri, c.tenant AS chunk_tenant
 FROM opencg.entity c
 JOIN opencg.entity e ON e.entity_id = c.parent_entity_id
-WHERE c.tenant = $1 AND c.entity_id = $2::uuid
+WHERE c.tenant = $1 AND e.tenant = $1 AND c.entity_id = $2::uuid
   AND c.tombstoned_at IS NULL
   AND c.content_hash = e.content_hash
   AND c.classification = e.classification
@@ -267,15 +268,16 @@ async def find_documents(conn: Any, *, tenant: str, q: str, limit: int) -> list[
 DOCUMENT_CONCEPTS_SQL = """
 WITH contributors AS (
   SELECT d.entity_id AS document_id, d.entity_id, d.classification, d.source,
-         d.source_uri, d.content_hash
+         d.source_uri, d.content_hash, d.tenant
   FROM opencg.entity d
   WHERE d.tenant = $1 AND d.entity_id = ANY($2::uuid[])
     AND d.parent_entity_id IS NULL AND d.tombstoned_at IS NULL
   UNION ALL
-  SELECT d.entity_id, c.entity_id, c.classification, c.source, c.source_uri, c.content_hash
+  SELECT d.entity_id, c.entity_id, c.classification, c.source, c.source_uri, c.content_hash,
+         c.tenant
   FROM opencg.entity d
   JOIN opencg.entity c ON c.parent_entity_id = d.entity_id
-  WHERE d.tenant = $1 AND d.entity_id = ANY($2::uuid[])
+  WHERE d.tenant = $1 AND c.tenant = $1 AND d.entity_id = ANY($2::uuid[])
     AND d.parent_entity_id IS NULL AND d.tombstoned_at IS NULL
     AND c.tombstoned_at IS NULL
     AND c.content_hash = d.content_hash
@@ -283,7 +285,7 @@ WITH contributors AS (
 ),
 ranked AS (
   SELECT k.document_id::text AS document_id, cs.concept_id::text AS concept_id,
-         k.entity_id::text AS entity_id, k.classification, k.source, k.source_uri,
+         k.entity_id::text AS entity_id, k.classification, k.source, k.source_uri, k.tenant,
          row_number() OVER (
            PARTITION BY k.document_id ORDER BY cs.last_seen_at DESC, cs.concept_id, k.entity_id
          ) AS rn
@@ -292,10 +294,11 @@ ranked AS (
     ON cs.entity_id = k.entity_id
    AND cs.entity_content_hash = k.content_hash
    AND cs.entity_classification = k.classification
+   AND cs.tenant = $1
   JOIN opencg.concept c ON c.concept_id = cs.concept_id
   WHERE c.tenant = $1 AND c.state <> 'tombstoned'
 )
-SELECT document_id, concept_id, entity_id, classification, source, source_uri
+SELECT document_id, concept_id, entity_id, classification, source, source_uri, tenant
 FROM ranked WHERE rn <= $3
 ORDER BY document_id, rn
 """
@@ -338,6 +341,7 @@ WHERE c.tenant = $1
     OR EXISTS (
       SELECT 1 FROM opencg.concept_source cs
       WHERE cs.concept_id = c.concept_id
+        AND cs.tenant = c.tenant
         AND (cs.name ILIKE $2 ESCAPE '\\'
              OR EXISTS (SELECT 1 FROM unnest(cs.aliases) a WHERE a ILIKE $2 ESCAPE '\\'))
     )

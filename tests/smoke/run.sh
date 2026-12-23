@@ -174,8 +174,12 @@ stop_stage() {
 # TERM landing in that window (an instant stage) would run the cleanup in the
 # fork, which prints "interrupted" and deletes the stage log the runner still
 # has to read. Every trap body is gated on this.
+#
+# BASHPID is the process's own pid, read from the kernel, so it is right even
+# in a fork that has not yet bumped BASH_SUBSHELL (bash 3.2 has no BASHPID, so
+# it falls back to BASH_SUBSHELL alone).
 in_runner() {
-  [ "$BASH_SUBSHELL" = 0 ]
+  [ "$BASH_SUBSHELL" = 0 ] && [ "${BASHPID:-$$}" = "$$" ]
 }
 
 # interrupted_stage: when the runner stops (Ctrl-C, TERM, the overall
@@ -729,6 +733,46 @@ assert "Smoke input" not in json.dumps(items), items
 assert len(items) == int(sys.argv[2]), (len(items), sys.argv[2])
 ' "$AGENT_CID" "$AGENT_RETRIEVALS" || fail "agent audit rows missing, not tagged tool=sandbox-agent, or not under one correlation ID"
 pass "agent planned, stepped, simulated one action and reported a work item citing [F1]; its retrieval is audited with tool=sandbox-agent ($AGENT_CID)"
+
+say "Model choice: the catalogue lists two models, and both routes run the non-default one"
+MODEL_LIST="$(acurl -fsS "$PIPELINE_URL/sandbox/models")" || fail "GET /sandbox/models failed"
+printf '%s' "$MODEL_LIST" | python3 -c '
+import json, sys
+models = json.load(sys.stdin)
+assert [m["id"] for m in models] == ["smoke_chat", "smoke_alt"], models
+assert [m["default"] for m in models] == [True, False], models
+assert all(m["available"] for m in models), models
+assert not any("base_url" in m or "api_key" in m for m in models), models
+' || fail "/sandbox/models did not list smoke_chat (default) then smoke_alt, both available, without secrets"
+ALT_CHAT_TRACE="$(acurl -fsS -N -X POST "$PIPELINE_URL/sandbox/chat" \
+  -H 'content-type: application/json' \
+  -d '{"question":"What is the amber-context protocol?","model":"smoke_alt"}')" \
+  || fail "POST /sandbox/chat with model smoke_alt failed"
+ALT_AGENT_TRACE="$(acurl -fsS -N -X POST "$PIPELINE_URL/sandbox/agent" \
+  -H 'content-type: application/json' \
+  -d '{"goal":"What is the amber-context protocol?","model":"smoke_alt"}')" \
+  || fail "POST /sandbox/agent with model smoke_alt failed"
+for TRACE in "$ALT_CHAT_TRACE" "$ALT_AGENT_TRACE"; do
+  printf '%s' "$TRACE" | python3 -c '
+import json, sys
+chunks = [c for c in sys.stdin.read().split("\n\n") if c.strip()]
+first = dict(line.split(": ", 1) for line in chunks[0].splitlines())
+assert first["event"] == "start", first
+start = json.loads(first["data"])
+assert (start["id"], start["label"], start["model"]) == ("smoke_alt", "Smoke chat (alt)", "smoke-chat-alt"), start
+' || fail "start event did not carry the chosen model (smoke_alt)"
+done
+acurl -sS -o /dev/null -w '%{http_code}' -X POST "$PIPELINE_URL/sandbox/chat" \
+  -H 'content-type: application/json' \
+  -d '{"question":"q","model":"no_such_model"}' | grep -qx 422 \
+  || fail "an unknown model was not refused with 422"
+ALT_STUB="$("${COMPOSE[@]}" exec -T smoke-chat python -c \
+  "import json,urllib.request; print(json.load(urllib.request.urlopen('http://localhost:11434/stats'))['by_model'].get('smoke-chat-alt', 0))")"
+[ "$ALT_STUB" -ge 2 ] || fail "the chat stub saw $ALT_STUB requests for smoke-chat-alt; expected at least 2"
+ALT_TOKENS="$(curl -fsS "$PIPELINE_URL/metrics" | metrics_sum opencg_tokens_total 'stage="sandbox_answer"' 'model="smoke-chat-alt"')"
+python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 0 else 1)' "$ALT_TOKENS" \
+  || fail "opencg_tokens_total has no model=\"smoke-chat-alt\" series for the sandbox"
+pass "chat and agent ran on smoke_alt (start event, stub requests, tokens labelled smoke-chat-alt=$ALT_TOKENS); an unknown model is refused with 422"
 
 say "Audit search finds the current-run row; a legal hold is placed, recorded and permanent"
 SEARCH_ID="$(acurl -fsS "$PIPELINE_URL/audit/search?correlation_id=smoke-$RUN_ID&tool=retrieve_for_context&limit=5" | python3 -c '

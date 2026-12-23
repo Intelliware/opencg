@@ -250,3 +250,49 @@ async def test_a_duplicate_link_is_reported_as_link_exists():
             state="confirmed",
         )
     assert conn.rolled_back and not conn.lineage()
+
+
+class _TenantConn(_Conn):
+    """Kinds and links exist only in `acme`; another tenant's ids return no rows."""
+
+    OWN_KIND = "00000000-0000-0000-0000-00000000aaa1"
+    OWN_LINK = "00000000-0000-0000-0000-00000000bbb1"
+    FOREIGN = "00000000-0000-0000-0000-00000000ccc1"
+
+    async def fetch(self, sql: str, *args: Any):
+        self.calls.append((sql, args))
+        if "FROM opencg.concept_kind k" in sql:
+            return [
+                {"kind_id": k, "parent_kind_id": None, "state": "accepted"}
+                for k in args[1]
+                if args[0] == "acme" and k == self.OWN_KIND
+            ]
+        if "FROM opencg.concept_link cl" in sql:
+            return [
+                {"link_id": i, "entity_id": None}
+                for i in args[1]
+                if args[0] == "acme" and i == self.OWN_LINK
+            ]
+        return []
+
+
+@pytest.mark.asyncio
+async def test_ontology_inputs_never_read_another_tenants_labels_evidence_or_provenance():
+    conn = _TenantConn({})
+    c = _TenantConn
+    await _store(conn).load_ontology_inputs(
+        tenant="acme",
+        kind_ids=[c.OWN_KIND, c.FOREIGN],
+        link_ids=[c.OWN_LINK, c.FOREIGN],
+        provenance_ids=[41],
+        entity_ids=[],
+        merged_concept_ids=[],
+    )
+    (labels,) = conn.sql("FROM opencg.kind_label l")
+    assert labels == ("acme", [c.OWN_KIND])
+    (evidence,) = conn.sql("FROM opencg.concept_link_evidence ev")
+    assert evidence == ("acme", [c.OWN_LINK])
+    (inputs,) = conn.sql("FROM opencg.graph_provenance_input i")
+    assert inputs[0] == "acme"
+    for needle in ("l.tenant = $1", "e.tenant = $1", "p.tenant = $1"):
+        assert any(needle in sql for sql, _ in conn.calls), needle

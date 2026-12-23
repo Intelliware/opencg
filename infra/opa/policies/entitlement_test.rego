@@ -9,6 +9,7 @@ candidate(id, classification) := {
 	"classification": classification,
 	"source": "git",
 	"source_uri": "https://example.test/repo",
+	"tenant": "default",
 }
 
 # One candidate through the whole policy; returns {"allow", "reason"}.
@@ -140,9 +141,52 @@ test_missing_classification_is_unknown if {
 	result := entitlement.decisions with input as {
 		"principal": principal(["reader"]),
 		"request": {"tool": "retrieve_for_context", "correlation_id": "c-1"},
-		"candidates": [{"entity_id": "e1", "source": "git", "source_uri": "x"}],
+		"candidates": [{"entity_id": "e1", "source": "git", "source_uri": "x", "tenant": "default"}],
 	}
 	result.decisions.e1 == {"allow": false, "reason": "unknown_classification"}
+}
+
+# Tenant backstop (add-multi-tenancy-foundations D7): checked before classification and role.
+test_matching_tenant_is_decided_on_classification if {
+	decide_one(["reader"], "internal") == {"allow": true, "reason": "allowed"}
+}
+
+test_mismatched_tenant_denied_whatever_the_roles_and_classification if {
+	every c in ["public", "internal", "confidential:legal", "secret"] {
+		tenant_decision(["admin", "reader", "legal"], c, "acme") == {"allow": false, "reason": "tenant_mismatch"}
+	}
+	tenant_decision([], "internal", "acme") == {"allow": false, "reason": "tenant_mismatch"}
+}
+
+test_missing_or_empty_tenant_is_a_mismatch if {
+	result := entitlement.decisions with input as {
+		"principal": principal(["reader"]),
+		"candidates": [
+			{"entity_id": "missing", "classification": "internal"},
+			{"entity_id": "empty", "classification": "internal", "tenant": ""},
+			{"entity_id": "wrong_type", "classification": "internal", "tenant": 7},
+			{"entity_id": "unknown_class", "classification": "secret"},
+		],
+	}
+	every id in ["missing", "empty", "wrong_type", "unknown_class"] {
+		result.decisions[id] == {"allow": false, "reason": "tenant_mismatch"}
+	}
+}
+
+test_principal_without_tenant_matches_nothing if {
+	result := entitlement.decisions with input as {
+		"principal": {"id": "tester", "roles": ["reader"]},
+		"candidates": [candidate("e1", "internal")],
+	}
+	result.decisions.e1 == {"allow": false, "reason": "tenant_mismatch"}
+}
+
+tenant_decision(roles, classification, tenant) := d if {
+	result := entitlement.decisions with input as {
+		"principal": principal(roles),
+		"candidates": [object.union(candidate("e1", classification), {"tenant": tenant})],
+	}
+	d := result.decisions.e1
 }
 
 test_empty_roles_get_no_role if {
@@ -156,7 +200,7 @@ test_unrecognised_roles_get_no_role if {
 
 test_missing_roles_get_no_role if {
 	result := entitlement.decisions with input as {
-		"principal": {"id": "tester"},
+		"principal": {"id": "tester", "tenant": "default"},
 		"candidates": [candidate("e1", "internal")],
 	}
 	result.decisions.e1 == {"allow": false, "reason": "no_role"}
@@ -358,9 +402,9 @@ source_independent(roles, c) if {
 		"principal": principal(roles),
 		"request": {"tool": "retrieve_for_context", "correlation_id": "c-1"},
 		"candidates": [
-			{"entity_id": "a", "classification": c, "source": "git", "source_uri": "https://example.test/a"},
-			{"entity_id": "b", "classification": c, "source": "wiki", "source_uri": "https://wiki.test/b"},
-			{"entity_id": "c", "classification": c, "source": "", "source_uri": ""},
+			{"entity_id": "a", "classification": c, "source": "git", "source_uri": "https://example.test/a", "tenant": "default"},
+			{"entity_id": "b", "classification": c, "source": "wiki", "source_uri": "https://wiki.test/b", "tenant": "default"},
+			{"entity_id": "c", "classification": c, "source": "", "source_uri": "", "tenant": "default"},
 		],
 	}
 	result.decisions.a == result.decisions.b

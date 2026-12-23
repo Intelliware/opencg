@@ -340,6 +340,8 @@ async def withhold_fragments(
 
     policy_fields = ("classification", "source", "source_uri")
 
+    tenants: dict[str, str] = {}
+
     async def allowed(metadata: dict[str, dict[str, Any]]) -> set[str]:
         if not metadata:
             return set()
@@ -348,7 +350,11 @@ async def withhold_fragments(
             auth_method=replayer.auth_method,
             request={"tool": "audit.replay", "correlation_id": correlation_id},
             candidates=[
-                {"entity_id": eid, **{key: fields[key] for key in policy_fields}}
+                {
+                    "entity_id": eid,
+                    "tenant": tenants.get(eid, ""),
+                    **{key: fields[key] for key in policy_fields},
+                }
                 for eid, fields in metadata.items()
             ],
         )
@@ -361,6 +367,8 @@ async def withhold_fragments(
         tenant=replayer.identity.tenant,
         entity_ids=entity_ids,
     )
+    # The row's tenant (the lookup is scoped to the caller's) is what the policy checks.
+    tenants.update({eid: str(m.get("tenant") or "") for eid, m in live_meta.items()})
     allowed_ids = await allowed(live_meta)
     historical: dict[str, dict[str, Any]] = {}
     if recorded_provenance is not None:

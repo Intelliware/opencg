@@ -272,6 +272,9 @@ def fixture_plan(monkeypatch) -> FixturePlan:
     return plan
 
 
+_RUN_TENANT: dict[str, str] = {}  # run_id -> tenant; untracked rows belong to `default`
+
+
 class MemoryRunStore:
     """The Postgres `RunStore` interface over a list, standing in for the table.
 
@@ -301,6 +304,7 @@ class MemoryRunStore:
         requested_by: str | None = None,
         source: str | None = None,
         trigger: str = "manual",
+        tenant: str | None = None,
     ) -> IngestionRun:
         self._enter("add")
         run = IngestionRun(
@@ -314,11 +318,18 @@ class MemoryRunStore:
             source=source,
             trigger=trigger,  # type: ignore[arg-type]
         )
+        _RUN_TENANT[run.run_id] = tenant or "default"
         self.rows.append(run)
         return run
 
     async def update(
-        self, run_id: str, *, finished: bool = False, error: str | None = None, **fields: Any
+        self,
+        run_id: str,
+        *,
+        finished: bool = False,
+        error: str | None = None,
+        tenant: str | None = None,
+        **fields: Any,
     ) -> IngestionRun | None:
         self._enter("update")
         for i, run in enumerate(self.rows):
@@ -339,9 +350,13 @@ class MemoryRunStore:
         before: str | None = None,
         source: str | None = None,
         status: str | None = None,
+        tenant: str | None = None,
     ) -> tuple[list[IngestionRun], str | None]:
         self._enter("list_page")
         ordered = sorted(self.rows, key=lambda r: (r.started_at, r.run_id), reverse=True)
+        ordered = [
+            r for r in ordered if _RUN_TENANT.get(r.run_id, "default") == (tenant or "default")
+        ]
         if before is not None:
             stamp, last_id = decode_cursor(before)
             ordered = [r for r in ordered if (r.started_at, r.run_id) < (stamp, str(last_id))]
@@ -353,16 +368,18 @@ class MemoryRunStore:
         more = len(ordered) > limit
         return page, encode_cursor(page[-1].started_at, page[-1].run_id) if more else None
 
-    async def list_recent(self) -> list[IngestionRun]:
+    async def list_recent(self, tenant: str | None = None) -> list[IngestionRun]:
         self._enter("list_recent")
-        runs, _ = await self.list_page(limit=RECENT_LIMIT)
+        runs, _ = await self.list_page(limit=RECENT_LIMIT, tenant=tenant)
         return runs
 
-    async def recover_interrupted(self) -> list[str]:
+    async def recover_interrupted(self, tenant: str | None = None) -> list[str]:
         self._enter("recover_interrupted")
         recovered = []
         for i, run in enumerate(self.rows):
-            if run.status in ("queued", "running"):
+            if run.status in ("queued", "running") and _RUN_TENANT.get(run.run_id, "default") == (
+                tenant or "default"
+            ):
                 self.rows[i] = run.model_copy(
                     update={
                         "status": "interrupted",
@@ -373,7 +390,7 @@ class MemoryRunStore:
                 recovered.append(run.connector)
         return recovered
 
-    async def prune(self) -> int:
+    async def prune(self, tenant: str | None = None) -> int:
         self._enter("prune")
         self.pruned += 1
         return 0

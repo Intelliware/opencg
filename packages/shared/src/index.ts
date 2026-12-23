@@ -461,10 +461,28 @@ export interface RelationshipEdge {
   tombstoned_at?: string | null;
 }
 
+/** An entitled source of a concept, and the document it belongs to. */
+export interface ConceptSourceRef {
+  entity_id: string;
+  title?: string | null;
+  document_id: string;
+  document_title?: string | null;
+}
+
+/** An entitled evidence entity of an edge, with the passage the extractor quoted. */
+export interface EvidenceRef extends ConceptSourceRef {
+  source_uri?: string | null;
+  /** The chunk's headings, joined with " > ". */
+  heading_path?: string | null;
+  span?: string | null;
+}
+
 export interface Neighbour {
   edge: RelationshipEdge;
   peer: ConceptListItem;
   evidence_entity_ids: readonly string[];
+  /** Same entities as `evidence_entity_ids`, in the same order; absent from older pipelines. */
+  evidence?: readonly EvidenceRef[];
 }
 
 /** A view community as a legend or detail panel names it (add-graph-communities, D10). */
@@ -495,6 +513,8 @@ export interface ConceptCommunityResponse {
 }
 
 export interface ConceptDetail extends Concept {
+  /** Entitled current sources, most recent first; absent from older pipelines. */
+  sources?: readonly ConceptSourceRef[];
   neighbours_confirmed: readonly Neighbour[];
   neighbours_candidate: readonly Neighbour[];
   community?: CommunitySummaryRef | null;
@@ -666,6 +686,25 @@ export interface SandboxHistoryTurn {
 export interface SandboxChatRequest {
   question: string;
   history?: readonly SandboxHistoryTurn[];
+  /** A catalogue ID from `GET /sandbox/models`; unset means the tenant's default. */
+  model?: string | null;
+}
+
+/** One item of `GET /sandbox/models`. Never carries a base URL or key. */
+export type SandboxModelUnavailableReason = "not_configured" | "no_tool_calling";
+
+export interface SandboxModel {
+  id: string;
+  label: string;
+  provider: string;
+  model: string;
+  default: boolean;
+  available: boolean;
+  unavailable_reason: SandboxModelUnavailableReason | null;
+  /** Null when the capability read failed (unknown). */
+  tools: boolean | null;
+  thinking: boolean;
+  priced: boolean;
 }
 
 export interface SandboxLimits {
@@ -695,12 +734,16 @@ export interface SandboxAgentRequest {
   goal: string;
   input?: string | null;
   agents?: readonly SandboxAgentSpec[];
+  model?: string | null;
 }
 
 export interface SandboxStartEvent {
   correlation_id: string;
   model: string;
   provider: string;
+  /** The catalogue entry that runs this question or run. */
+  id?: string | null;
+  label?: string | null;
   prompt_version: string;
   /** True when the model reports `thinking` and its reasoning text is requested. */
   reasoning_requested: boolean;

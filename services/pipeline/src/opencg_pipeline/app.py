@@ -43,10 +43,11 @@ from opencg_pipeline import admin_routes, audit_routes, feedback_routes, securit
 from opencg_pipeline.graph import community_routes, ontology_routes, ossie_routes
 from opencg_pipeline.graph import lookup_routes as graph_lookup_routes
 from opencg_pipeline.graph import routes as graph_routes
-from opencg_pipeline.providers import ChatProvider, EmbeddingProvider, OllamaChat, Reranker
-from opencg_pipeline.registry import build_chat, build_embeddings, build_intent, build_reranker
+from opencg_pipeline.providers import ChatProvider, EmbeddingProvider, Reranker
+from opencg_pipeline.registry import build_embeddings, build_intent, build_reranker
 from opencg_pipeline.sandbox import routes as sandbox_routes
 from opencg_pipeline.sandbox.limits import SandboxLimiter, ValkeyLimitStore
+from opencg_pipeline.sandbox.models import build_catalogue
 from opencg_pipeline.sandbox.valkey import Valkey
 from opencg_pipeline.stages import (
     assemble,
@@ -132,14 +133,14 @@ async def lifespan(app: FastAPI):
     await catalog.connect()
     await audit.connect()
     await graph.connect()
-    # Existing collections gain the `classification` payload index that the
-    # entitled vector search filters on (fix-entitled-list-paging, design D4).
-    # Best-effort: search still works without it, only slower, and ingest
-    # creates it on the next upsert.
+    # Existing collections gain the `classification` and `tenant` payload
+    # indexes that vector search filters on (fix-entitled-list-paging D4;
+    # add-multi-tenancy-foundations D4). Best-effort: search still works without them,
+    # only slower, and ingest creates them on the next upsert.
     try:
-        await vector.ensure_classification_indexes()
+        await vector.ensure_payload_indexes()
     except Exception as exc:  # startup must not fail on Qdrant
-        log.warning("could not ensure the Qdrant classification index: %s", exc)
+        log.warning("could not ensure the Qdrant payload indexes: %s", exc)
     app.state.cfg = cfg
     app.state.tracer = tracer
     app.state.catalog = catalog
@@ -154,9 +155,8 @@ async def lifespan(app: FastAPI):
     app.state.authenticator = authenticator
     app.state.opa = opa
     app.state.audit_pool = audit._pool_required()
-    sandbox_chat, sandbox_think = await build_sandbox_chat(cfg)
-    app.state.sandbox_chat = sandbox_chat
-    app.state.sandbox_think = sandbox_think
+    sandbox_models = await build_catalogue(cfg)
+    app.state.sandbox_models = sandbox_models
     limit_store = ValkeyLimitStore(Valkey(cfg.valkey.url))
     app.state.sandbox_limiter = SandboxLimiter(
         limit_store, turns_per_hour=cfg.sandbox.turns_per_hour
@@ -173,8 +173,7 @@ async def lifespan(app: FastAPI):
         partition_task.cancel()
         with suppress(asyncio.CancelledError):
             await partition_task
-        if sandbox_chat is not None:
-            await sandbox_chat.close()
+        await sandbox_models.close()
         await limit_store.close()
         await catalog.close()
         await audit.close()
@@ -189,24 +188,6 @@ async def lifespan(app: FastAPI):
         await projector_client.aclose()
         await authenticator.close()
         await opa.close()
-
-
-async def build_sandbox_chat(cfg: openCGConfig) -> tuple[OllamaChat | None, bool]:
-    """The answer sandbox's chat client from `providers.chat`, and whether to request
-    reasoning text. None when the sandbox is off or no chat provider is configured."""
-    endpoint = cfg.endpoint_for("chat")
-    if not cfg.sandbox.enabled or not sandbox_routes.chat_configured(endpoint):
-        log.info("answer sandbox unavailable: disabled or no chat provider configured")
-        return None, False
-    chat = build_chat(endpoint)
-    if not isinstance(chat, OllamaChat):
-        # Tool calling is built on Ollama's /api/chat; other adapters can't serve it yet.
-        log.info("answer sandbox unavailable: providers.chat adapter has no tool-calling support")
-        if chat is not None:
-            await chat.close()
-        return None, False
-    think = "thinking" in await chat.capabilities()
-    return chat, think
 
 
 app = FastAPI(
@@ -420,6 +401,7 @@ async def retrieve_core(
         span.set_attribute("lexical_count", retr_tel["lexical_count"])
         span.set_attribute("fused_count", retr_tel["fused_count"])
         span.set_attribute("tombstoned_filtered", retr_tel["tombstoned_filtered"])
+        span.set_attribute("wrong_tenant", retr_tel["wrong_tenant"])
         span.set_attribute("profile_mismatch", retr_tel["profile_mismatch"])
         span.set_attribute("model", retr_tel["embed_model"])
         span.set_attribute("provider", retr_tel["embed_provider"])
@@ -702,6 +684,7 @@ async def retrieve_audited(
     auth = security.auth_of(request)
     # oidc / api-key: identity from the token only; none: the body's, else the stub.
     ident_in = security.body_identity_or(request, req.identity)
+    await security.require_listed_tenant(request, "pipeline", ident_in, auth.auth_method)
     req = req.model_copy(update={"identity": ident_in})
 
     request_start = time.perf_counter()
@@ -983,14 +966,14 @@ async def _write_error_audit(
 @app.get("/audit/recent")
 async def audit_recent(request: Request, limit: int = 50) -> dict:
     # Scoped to the caller's tenant (from the token's tenant claim when configured).
-    tenant = security.auth_of(request).identity.tenant
+    tenant = security.tenant_of(request)
     rows = await app.state.audit.list_recent(tenant, limit=limit)
     return {"items": rows}
 
 
 @app.get("/audit/{audit_id}")
 async def audit_detail(audit_id: int, request: Request) -> dict:
-    tenant = security.auth_of(request).identity.tenant
+    tenant = security.tenant_of(request)
     row = await app.state.audit.get(audit_id, tenant=tenant)
     if not row:
         raise HTTPException(status_code=404, detail="not found")

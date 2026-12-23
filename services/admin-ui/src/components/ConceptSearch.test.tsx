@@ -26,7 +26,7 @@ describe("ConceptSearch", () => {
     );
 
     fireEvent.click(result);
-    expect(onSelect).toHaveBeenCalledWith("c1");
+    expect(onSelect).toHaveBeenCalledWith("c1", expect.objectContaining({ concept_id: "c1" }));
   });
 
   it("shows an empty state when there are no matches", async () => {

@@ -2,11 +2,12 @@
 
 import { Eye, Send, Square } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import type { SandboxEvent } from "@opencg/shared";
+import type { SandboxEvent, SandboxModel } from "@opencg/shared";
 
 import { ContextFunnel } from "@/components/ContextFunnel";
 import { ContextGraph } from "@/components/ContextGraph";
 import { ContextWindowView } from "@/components/ContextWindowView";
+import { ModelPicker } from "@/components/ModelPicker";
 import { SandboxAnswer } from "@/components/SandboxAnswer";
 import { SandboxStates, type SandboxStateKind } from "@/components/SandboxStates";
 import { SandboxTimeline } from "@/components/SandboxTimeline";
@@ -23,6 +24,7 @@ import {
   traceJson,
   turnView,
 } from "@/lib/sandbox";
+import { useSandboxModels } from "@/lib/sandbox-models";
 
 const MAX_HISTORY_TURNS = 6;
 
@@ -55,7 +57,10 @@ function failureOf(status: number, code: string | undefined, message: string | u
 }
 
 /** The Chat page: the conversation on the left, the inspector for the selected answer on the right (design D11). */
-export function SandboxChat({ examples }: { examples?: readonly string[] }) {
+export function SandboxChat({ examples, initialModels }: { examples?: readonly string[]; initialModels?: readonly SandboxModel[] }) {
+  const { models, modelId, setModelId } = useSandboxModels(initialModels);
+  const modelRef = useRef<string | null>(null);
+  modelRef.current = modelId;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>("reasoning");
@@ -99,7 +104,7 @@ export function SandboxChat({ examples }: { examples?: readonly string[] }) {
         const response = await fetch("/api/proxy/sandbox/chat", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ question: trimmed, history }),
+          body: JSON.stringify({ question: trimmed, history, ...(modelRef.current ? { model: modelRef.current } : {}) }),
           signal: controller.signal,
         });
         if (!response.ok || !response.body) {
@@ -220,7 +225,7 @@ export function SandboxChat({ examples }: { examples?: readonly string[] }) {
                       <SandboxAnswer
                         answer={tv.answer}
                         fragments={tv.fragments}
-                        model={tv.model}
+                        model={tv.modelLabel}
                         usage={tv.usage}
                         trace={traceJson(turn.events)}
                         onCite={(label) => showSource(turn.id, label)}
@@ -269,6 +274,7 @@ export function SandboxChat({ examples }: { examples?: readonly string[] }) {
             maxLength={2000}
             className="w-full rounded-md border bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
+          <ModelPicker id="chat-model" models={models} value={modelId} onChange={setModelId} disabled={streaming} />
           <div className="flex flex-wrap gap-2">
             {streaming ? (
               <Button type="button" variant="outline" onClick={() => abort.current?.abort()}>

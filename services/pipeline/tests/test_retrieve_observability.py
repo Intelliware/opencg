@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from opencg_pipeline import app as app_module
 from opencg_pipeline.providers import EmbeddingResult, OllamaChat, OllamaEmbeddings
+from opencg_pipeline.storage.catalog import EntityState
 from opencg_shared import metrics, openCGConfig, pricing
 from opencg_shared.config import PriceEntry
 from opencg_shared.otel import CorrelationIdSpanProcessor, SanitisingSpanExporter
@@ -81,8 +82,8 @@ class _Catalog:
     async def lexical_search(self, *, tenant: str, query: str, limit: int, **_kwargs):
         return []
 
-    async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
-        return set(entity_ids)
+    async def entity_states(self, *, entity_ids: list[str]) -> dict[str, EntityState]:
+        return {eid: EntityState("default", None, "internal") for eid in entity_ids}
 
     async def get_entity_with_lineage(self, *, tenant: str, entity_id: str):
         return None

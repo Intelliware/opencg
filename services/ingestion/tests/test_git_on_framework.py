@@ -37,13 +37,15 @@ async def test_one_off_output_is_identical(world, quiet_cfg, tmp_path, profile_o
     # The path before this change: clone and walk, then ingest the list.
     docs = list(git_connector.ingest_repo(str(repo), quiet_cfg.tenant, content_titles=profile_on))
     before = await pipeline_runner.ingest_documents(
-        docs, cfg=quiet_cfg, classification="confidential:legal"
+        docs, cfg=quiet_cfg, tenant="default", classification="confidential:legal"
     )
     expected = _snapshot(world)
     world.entities.clear()
     world.upserts.clear()
 
-    after = await pipeline_runner.run(str(repo), quiet_cfg, classification="confidential:legal")
+    after = await pipeline_runner.run(
+        str(repo), quiet_cfg, "default", classification="confidential:legal"
+    )
     assert _snapshot(world) == expected
     assert world.states == {} and world.audit == []  # one-off runs keep no state
     assert (after.parents, after.chunks) == (before.parents, before.chunks)
@@ -64,7 +66,9 @@ async def test_health_answers_while_a_one_off_clone_blocks(world, quiet_cfg, mon
         return []
 
     monkeypatch.setattr(git_connector, "ingest_repo", slow_ingest_repo)
-    run = asyncio.create_task(pipeline_runner.run("https://example.com/x.git", quiet_cfg))
+    run = asyncio.create_task(
+        pipeline_runner.run("https://example.com/x.git", quiet_cfg, "default")
+    )
     await asyncio.sleep(0.05)
     ticks = 0
     for _ in range(3):
@@ -102,6 +106,6 @@ async def test_a_failed_file_listing_fails_a_configured_run_and_holds_the_cursor
 
     monkeypatch.setattr(git_connector, "_discover_files", broken)
     with pytest.raises(sync.SourceRunError, match="file discovery failed"):
-        await sync.run_source(source, quiet_cfg)
+        await sync.run_source(source, quiet_cfg, "default")
     state = world.states[(quiet_cfg.tenant, "handbook")]
     assert (state.cursor, state.last_status) == ("old-sha", "failed")

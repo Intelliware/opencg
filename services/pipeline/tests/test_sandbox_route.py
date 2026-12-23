@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from opencg_pipeline import app as app_module
 from opencg_pipeline.providers import EmbeddingResult
 from opencg_pipeline.sandbox.limits import MemoryLimitStore, SandboxLimiter
+from opencg_pipeline.sandbox.models import Catalogue
 from opencg_pipeline.storage.catalog import CatalogHit
 from opencg_shared import openCGConfig
 from opencg_shared.config import SandboxCfg
@@ -42,6 +43,12 @@ class _Catalog:
 
     async def live_entity_ids(self, *, tenant: str, entity_ids: list[str]) -> set[str]:
         return set(entity_ids)
+
+    async def entity_states(self, *, entity_ids: list[str]):
+        from opencg_pipeline.storage.catalog import EntityState
+
+        live = await self.live_entity_ids(tenant="default", entity_ids=entity_ids)
+        return {e: EntityState("default", None, "internal") for e in live}
 
     async def supersession_links(self, *, tenant: str, entity_ids: list[str]):
         return {}, {}
@@ -98,8 +105,7 @@ class Setup:
         app.state.embeddings = _Embeddings()
         app.state.audit = self.audit
         app.state.graph = graph or _Graph()
-        app.state.sandbox_chat = self.chat
-        app.state.sandbox_think = False
+        app.state.sandbox_models = Catalogue.single(self.chat) if self.chat else Catalogue([])
         app.state.sandbox_limiter = SandboxLimiter(
             self.store, turns_per_hour=cfg.sandbox.turns_per_hour
         )

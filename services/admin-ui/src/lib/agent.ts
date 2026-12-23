@@ -45,6 +45,7 @@ export interface AgentRunView {
   usage: SandboxTurnView["usage"];
   error: SandboxTurnView["error"];
   model: string | null;
+  modelLabel: string | null;
   fragments: SandboxFragment[];
   explanations: Map<string, RetrievalExplanation>;
   /** One per model call, in order. */
@@ -83,6 +84,7 @@ export function agentView(events: readonly SandboxEvent[]): AgentRunView {
     usage: base.usage,
     error: base.error,
     model: base.model,
+    modelLabel: base.modelLabel,
     fragments: base.fragments,
     explanations: base.explanations,
     contexts,

@@ -189,6 +189,7 @@ async def test_extractor_timeout_does_not_abort_chunk_loop(monkeypatch):
     parents, chunks = await pipeline_runner.ingest_documents(
         [doc],
         cfg=_cfg_with_chat(),
+        tenant="default",
     )
 
     assert (parents, chunks) == (1, 2)
@@ -233,6 +234,7 @@ async def test_document_limit_stops_before_second_parent(monkeypatch):
     summary = await pipeline_runner.ingest_documents(
         docs,
         cfg=cfg,
+        tenant="default",
         max_documents=1,
     )
 
@@ -286,6 +288,7 @@ async def test_chunk_limit_stops_downstream_work(monkeypatch):
     summary = await pipeline_runner.ingest_documents(
         [doc],
         cfg=_cfg_with_chat(),
+        tenant="default",
         max_chunks=2,
     )
 
@@ -349,7 +352,7 @@ async def test_ingest_embedding_tokens_are_counted(monkeypatch):
         "direction": "in",
     }
     before = _sample("opencg_tokens_total", labels)
-    await pipeline_runner.ingest_documents([_doc(0), _doc(1)], cfg=cfg)
+    await pipeline_runner.ingest_documents([_doc(0), _doc(1)], cfg=cfg, tenant="default")
     # _Embeddings reports 2 tokens per chunk; one chunk per document.
     assert _sample("opencg_tokens_total", labels) == before + 4
 
@@ -368,7 +371,7 @@ async def test_run_counts_success_and_failure(monkeypatch):
     chunks_before = _sample("opencg_ingestion_chunks_total", {"connector": "git"})
 
     monkeypatch.setattr(git_connector, "ingest_repo", lambda url, tenant, **kwargs: [_doc(0)])
-    await pipeline_runner.run("https://example.com/repo.git", cfg, run_id="run-1")
+    await pipeline_runner.run("https://example.com/repo.git", cfg, "default", run_id="run-1")
     assert _sample("opencg_ingestion_runs_total", ok) == ok_before + 1
     assert _sample("opencg_ingestion_chunks_total", {"connector": "git"}) == chunks_before + 1
 
@@ -377,7 +380,7 @@ async def test_run_counts_success_and_failure(monkeypatch):
 
     monkeypatch.setattr(git_connector, "ingest_repo", refuse)
     with pytest.raises(RuntimeError):
-        await pipeline_runner.run("https://example.com/repo.git", cfg)
+        await pipeline_runner.run("https://example.com/repo.git", cfg, "default")
     assert _sample("opencg_ingestion_runs_total", failed) == failed_before + 1
 
 
@@ -397,7 +400,7 @@ async def test_document_profile_switch_reaches_the_connector_titles(monkeypatch,
     cfg = openCGConfig()
     cfg.providers.extraction.enabled = False
     cfg.retrieval.basics.document_profile = profile_on
-    await pipeline_runner.run("https://example.com/repo.git", cfg)
+    await pipeline_runner.run("https://example.com/repo.git", cfg, "default")
     assert seen == [profile_on]
 
 
@@ -416,7 +419,7 @@ async def test_only_markdown_text_gets_heading_paths(monkeypatch, path, headings
     cfg.providers.extraction.enabled = False
     doc = _doc(0)
     doc.metadata = {"path": path}
-    await pipeline_runner.ingest_documents([doc], cfg=cfg)
+    await pipeline_runner.ingest_documents([doc], cfg=cfg, tenant="default")
     assert calls == [headings]
 
 
@@ -438,7 +441,9 @@ async def test_classification_reaches_catalogue_and_vector_payload(monkeypatch):
     monkeypatch.setattr(pipeline_runner, "CatalogStore", Catalog)
     cfg = openCGConfig()
     cfg.providers.extraction.enabled = False
-    await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg, classification="confidential:legal")
+    await pipeline_runner.ingest_documents(
+        [_doc(0)], cfg=cfg, tenant="default", classification="confidential:legal"
+    )
     assert classes and set(classes) == {"confidential:legal"}  # parent and chunk rows
     assert payloads and {p["classification"] for p in payloads} == {"confidential:legal"}
 
@@ -457,7 +462,7 @@ async def test_declared_versions_reach_the_document_and_chunk_rows(monkeypatch):
     cfg.providers.extraction.enabled = False
     doc = _doc(0)
     doc.metadata = {"path": "0.md", "doc_id": "fee-v1", "superseded_by": ["fee"]}
-    await pipeline_runner.ingest_documents([doc], cfg=cfg)
+    await pipeline_runner.ingest_documents([doc], cfg=cfg, tenant="default")
     assert [r.get("parent_entity_id") for r in rows] == [None, doc.entity_id]
     for row in rows:  # the document row and its chunk
         assert row["metadata"]["doc_id"] == "fee-v1"
@@ -548,7 +553,7 @@ async def test_chunks_embed_the_profile_text_and_store_the_raw_text(monkeypatch,
         content_hash="hash",
         metadata={"path": "nsf.md"},
     )
-    await pipeline_runner.ingest_documents([doc], cfg=cfg)
+    await pipeline_runner.ingest_documents([doc], cfg=cfg, tenant="default")
 
     if profile_on:
         assert embedded == ["search_document: NSF Fee Procedure\nFees\n\nthe fee is ten"]
@@ -584,7 +589,7 @@ async def test_invalid_embedding_response_skips_the_chunk(monkeypatch, caplog):
     monkeypatch.setattr(pipeline_runner, "build_embeddings", lambda cfg: _FlakyEmbeddings())
     cfg = openCGConfig()
     cfg.providers.extraction.enabled = False
-    await pipeline_runner.ingest_documents([_doc(0), _doc(1)], cfg=cfg)
+    await pipeline_runner.ingest_documents([_doc(0), _doc(1)], cfg=cfg, tenant="default")
     # Document 1's chunk is embedded and stored; document 0's is logged and skipped.
     assert len(_Vector.upserts) == 1
     assert "embed failed for git://repo/0.md chunk 0" in caplog.text
@@ -598,7 +603,7 @@ async def test_ollama_missing_embedding_still_fails_the_run(monkeypatch):
     cfg = openCGConfig()
     cfg.providers.extraction.enabled = False
     with pytest.raises(RuntimeError, match="no embedding"):
-        await pipeline_runner.ingest_documents([_doc(0), _doc(1)], cfg=cfg)
+        await pipeline_runner.ingest_documents([_doc(0), _doc(1)], cfg=cfg, tenant="default")
 
 
 # --- descriptions (add-entity-descriptions) -----------------------------------
@@ -655,7 +660,7 @@ async def _ingest_recording(monkeypatch, doc: GitDocument, *, chunks: list[Chunk
     monkeypatch.setattr(pipeline_runner, "chunk_text", lambda text, **kwargs: chunks)
     cfg = openCGConfig()
     cfg.providers.extraction.enabled = False
-    await pipeline_runner.ingest_documents([doc], cfg=cfg)
+    await pipeline_runner.ingest_documents([doc], cfg=cfg, tenant="default")
     return rows, embedded, payloads
 
 
@@ -766,7 +771,7 @@ async def test_new_document_gets_one_understanding_and_chunks_none(monkeypatch):
     doc = _doc(0)
     doc.metadata = {"path": "0.md", "front_matter": {"doc_type": "policy"}}
     doc.owner = "CHRO"
-    summary = await pipeline_runner.ingest_documents([doc], cfg=cfg)
+    summary = await pipeline_runner.ingest_documents([doc], cfg=cfg, tenant="default")
 
     assert len(_Chat.calls) == 1  # one call for the parent, none for its two chunks
     assert "doc_type: policy" in _Chat.calls[0] and "owner: CHRO" in _Chat.calls[0]
@@ -789,7 +794,7 @@ async def test_unchanged_document_makes_no_call(monkeypatch):
         "understanding_hash": "u",
     }
     cfg = _understanding_setup(monkeypatch, stored={doc.entity_id: current})
-    summary = await pipeline_runner.ingest_documents([doc], cfg=cfg)
+    summary = await pipeline_runner.ingest_documents([doc], cfg=cfg, tenant="default")
     assert _Chat.calls == []
     assert _UnderstandingCatalog.writes == []
     assert summary.understandings_skipped == 1
@@ -805,7 +810,7 @@ async def test_changed_document_is_understood_again(monkeypatch):
         "understanding_hash": "u",
     }
     cfg = _understanding_setup(monkeypatch, stored={doc.entity_id: old})
-    await pipeline_runner.ingest_documents([doc], cfg=cfg)
+    await pipeline_runner.ingest_documents([doc], cfg=cfg, tenant="default")
     assert len(_Chat.calls) == 1
     assert len(_UnderstandingCatalog.writes) == 1
 
@@ -814,7 +819,7 @@ async def test_changed_document_is_understood_again(monkeypatch):
 async def test_switch_off_makes_no_call_and_leaves_stored_understandings(monkeypatch):
     cfg = _understanding_setup(monkeypatch)
     cfg.ingestion.understanding.enabled = False
-    await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg)
+    await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg, tenant="default")
     assert _Chat.calls == []
     assert _UnderstandingCatalog.writes == []
     assert _UnderstandingCatalog.failures == []
@@ -824,7 +829,7 @@ async def test_switch_off_makes_no_call_and_leaves_stored_understandings(monkeyp
 async def test_no_chat_endpoint_makes_no_call(monkeypatch):
     cfg = _understanding_setup(monkeypatch)
     cfg.providers.chat.base_url = ""
-    summary = await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg)
+    summary = await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg, tenant="default")
     assert _Chat.calls == []
     assert summary.understandings_generated == summary.understandings_failed == 0
 
@@ -838,7 +843,7 @@ async def test_provider_timeout_does_not_fail_the_ingest(monkeypatch):
     cfg = _understanding_setup(monkeypatch)
     monkeypatch.setattr(pipeline_runner, "build_chat", lambda endpoint: TimingOut())
     before = _sample("opencg_understanding_errors_total", {"reason": "timeout"})
-    summary = await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg)
+    summary = await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg, tenant="default")
     assert summary.chunks == 2  # the document's chunks are indexed
     assert len(_Vector.upserts) == 2
     assert summary.understandings_failed == 1
@@ -855,7 +860,7 @@ async def test_a_catalogue_error_in_the_hook_does_not_fail_the_ingest(monkeypatc
 
     cfg = _understanding_setup(monkeypatch)
     monkeypatch.setattr(pipeline_runner, "CatalogStore", Broken)
-    summary = await pipeline_runner.ingest_documents([_doc(0), _doc(1)], cfg=cfg)
+    summary = await pipeline_runner.ingest_documents([_doc(0), _doc(1)], cfg=cfg, tenant="default")
     assert summary.parents == 2
     assert summary.understandings_failed == 2
 
@@ -870,7 +875,7 @@ async def test_understanding_runs_with_extraction_off_but_extraction_stays_off(m
 
     cfg = _understanding_setup(monkeypatch)
     monkeypatch.setattr(pipeline_runner, "extract_for_chunk", extract)
-    await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg)
+    await pipeline_runner.ingest_documents([_doc(0)], cfg=cfg, tenant="default")
     assert calls == []
     assert len(_Chat.calls) == 1
 
@@ -931,6 +936,7 @@ async def test_links_imported_for_markdown_with_extraction_off(monkeypatch):
             _link_doc("d.py", "x = 1\n"),
         ],
         cfg=cfg,
+        tenant="default",
         run_id="ingest-42",
     )
     assert summary.parents == 4
@@ -957,7 +963,7 @@ async def test_links_switch_off(monkeypatch):
     cfg = openCGConfig()
     cfg.providers.extraction.enabled = False
     cfg.graph.document_links.enabled = False
-    await pipeline_runner.ingest_documents([_link_doc("a.md")], cfg=cfg)
+    await pipeline_runner.ingest_documents([_link_doc("a.md")], cfg=cfg, tenant="default")
     assert calls == []
 
 
@@ -969,7 +975,7 @@ async def test_link_failure_does_not_fail_the_ingest(monkeypatch):
     cfg = openCGConfig()
     cfg.providers.extraction.enabled = False
     summary = await pipeline_runner.ingest_documents(
-        [_link_doc("a.md"), _link_doc("b.md")], cfg=cfg
+        [_link_doc("a.md"), _link_doc("b.md")], cfg=cfg, tenant="default"
     )
     assert (summary.parents, summary.chunks) == (2, 2)
     assert len(_Catalog.inserted) == 4

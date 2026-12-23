@@ -3,7 +3,8 @@
 `guard` is an app-wide dependency. For each request it:
 1. leaves `/healthz`, `/readyz` and `/metrics` open;
 2. authenticates (`request.state.auth`), or responds 401;
-3. maps the route to exactly one action (`ROUTE_ACTIONS`) and asks OPA;
+3. maps the route to exactly one action (`ROUTE_ACTIONS`) and asks OPA (an `ANY_OF_ACTIONS`
+   action asks about each of its actions and allows on the first allow);
 4. on deny writes an `access_audit_log` row and responds 403 `forbidden`;
 5. on allow of a state-changing action, makes an access audit row pending. Code
    that writes the action to Postgres (graph audit, tombstone) inserts it in the
@@ -28,7 +29,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 from opencg_shared import IdentityContext
 from opencg_shared.auth import AuthenticatedIdentity, AuthError, unauthorized
-from opencg_shared.authz import OpaClient, PolicyUnavailable, access_audit_row
+from opencg_shared.authz import AdminDecision, OpaClient, PolicyUnavailable, access_audit_row
 from opencg_shared.metrics import (
     record_audit_write,
     record_auth_failure,
@@ -55,10 +56,19 @@ STATE_CHANGING = frozenset(
     }
 )
 
+# A route action that is allowed when OPA allows any one of these actions
+# (add-chat-model-selection D11). The route keeps one bounded action name for metrics and
+# audit rows; OPA is asked about each listed action in turn and never about the name itself.
+ANY_OF_ACTIONS: dict[str, tuple[str, ...]] = {
+    "sandbox.models": ("sandbox.chat", "sandbox.agent"),
+}
+
 # (method, route template) -> action. A route missing here fails
 # tests/test_security.py::test_every_route_has_an_action.
 ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/retrieve"): "retrieve",
+    # Allowed to a caller holding `sandbox.chat` or `sandbox.agent`: see ANY_OF_ACTIONS.
+    ("GET", "/sandbox/models"): "sandbox.models",
     ("POST", "/sandbox/chat"): "sandbox.chat",
     ("POST", "/sandbox/agent"): "sandbox.agent",
     ("GET", "/audit/recent"): "audit.read",
@@ -209,6 +219,58 @@ def _resource(request: Request) -> str | None:
     return str(next(iter(params.values()))).replace("\x00", "\\x00") if params else None
 
 
+def _listed_tenants(request: Request) -> tuple[str, ...] | None:
+    cfg = getattr(request.app.state, "cfg", None)
+    return tuple(cfg.tenancy.tenants) if cfg is not None else None
+
+
+async def _deny(
+    request: Request,
+    service: str,
+    identity: IdentityContext,
+    auth_method: str,
+    action: str,
+    reason: str,
+    status_detail: dict[str, str],
+) -> HTTPException:
+    """Write a deny row from the identity (before OPA) and build the 403."""
+    row = access_audit_row(
+        correlation_id=_correlation_id(request),
+        service=service,
+        identity=IdentityContext(
+            principal=identity.principal,
+            roles=identity.roles,
+            tenant=identity.tenant[:64],
+        ),
+        auth_method=auth_method,
+        action=action,
+        resource=_resource(request),
+        decision=AdminDecision(allow=False, reason=reason, package="", revision=""),
+    )
+    await write_access_row(request.app.state.audit_pool, row)
+    return HTTPException(status_code=403, detail=status_detail)
+
+
+async def require_listed_tenant(
+    request: Request, service: str, identity: IdentityContext, auth_method: str
+) -> None:
+    """403 `tenant_unknown` (with a deny row) unless `identity.tenant` is configured."""
+    listed = _listed_tenants(request)
+    if listed is None or identity.tenant in listed:
+        return
+    record_auth_failure(service, "tenant_unknown")
+    log.info("unlisted tenant refused on %s", request.url.path)
+    raise await _deny(
+        request,
+        service,
+        identity,
+        auth_method,
+        "authenticate",
+        "tenant_unknown",
+        {"code": "tenant_unknown"},
+    )
+
+
 def route_action_of(
     request: Request,
     route_actions: dict[tuple[str, str], str] = ROUTE_ACTIONS,
@@ -255,21 +317,39 @@ def make_guard(
             log.info("authentication failed on %s: %s", path, exc.code)
             raise unauthorized(exc) from None
         request.state.auth = auth
+        await require_listed_tenant(request, service, auth.identity, auth.auth_method)
 
         action = route_actions.get((request.method, path))
         if action is None:
             # Unreachable while the route-coverage tests pass; deny rather than run unchecked.
             raise HTTPException(status_code=403, detail={"code": "forbidden", "reason": "unmapped"})
 
+        if action == "vocab.write":
+            cfg = getattr(request.app.state, "cfg", None)
+            if cfg is not None and auth.identity.tenant != cfg.tenant:
+                # Vocabulary is deployment-wide (design D5); refuse before OPA is asked.
+                raise await _deny(
+                    request,
+                    service,
+                    auth.identity,
+                    auth.auth_method,
+                    action,
+                    "vocab_deployment_only",
+                    {"code": "vocab_deployment_only"},
+                )
+
         opa: OpaClient = request.app.state.opa
         resource = _resource(request)
         try:
-            decision = await opa.decide(
-                identity=auth.identity,
-                auth_method=auth.auth_method,
-                action=action,
-                resource=resource,
-            )
+            for asked in ANY_OF_ACTIONS.get(action, (action,)):
+                decision = await opa.decide(
+                    identity=auth.identity,
+                    auth_method=auth.auth_method,
+                    action=asked,
+                    resource=resource,
+                )
+                if decision.allow:
+                    break
         except PolicyUnavailable as exc:
             log.warning("policy unavailable for %s: %s", action, exc)
             if action == "retrieve":
@@ -313,6 +393,15 @@ def make_guard(
 
 
 guard = make_guard(SERVICE, ROUTE_ACTIONS)
+
+
+def tenant_of(request: Request, body_identity: IdentityContext | None = None) -> str:
+    """The request's tenant: the caller's, never the deployment's (design D1).
+
+    Only `none` mode on `/retrieve` takes it from the body; `require_listed_tenant`
+    validates that value against the tenant list.
+    """
+    return body_identity_or(request, body_identity).tenant
 
 
 def body_identity_or(request: Request, body_identity: IdentityContext | None) -> IdentityContext:

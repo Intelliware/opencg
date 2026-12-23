@@ -16,6 +16,8 @@ log = logging.getLogger(__name__)
 
 # The payload field entitlement filters on (fix-entitled-list-paging, design D4).
 CLASSIFICATION_FIELD = "classification"
+# The payload field every search is scoped on (add-multi-tenancy-foundations, design D4).
+TENANT_FIELD = "tenant"
 
 
 @dataclass
@@ -60,27 +62,37 @@ class VectorIndex:
                 collection_name=coll,
                 vectors_config=models.VectorParams(size=self._vector_size, distance=self._distance),
             )
-        await self._ensure_classification_index(coll)
+        await self._ensure_payload_indexes(coll)
 
-    async def _ensure_classification_index(self, coll: str) -> None:
-        """A keyword payload index on `classification`, created when missing.
+    async def _ensure_payload_indexes(self, coll: str) -> None:
+        """Keyword payload indexes on `classification` and `tenant`, created when missing.
 
-        Idempotent; existing points are unchanged.
+        The `tenant` index is Qdrant's tenant-aware one (`is_tenant`). Idempotent;
+        existing points are unchanged.
         """
         info = await self._client.get_collection(collection_name=coll)
-        if CLASSIFICATION_FIELD not in (info.payload_schema or {}):
+        have = info.payload_schema or {}
+        if CLASSIFICATION_FIELD not in have:
             await self._client.create_payload_index(
                 collection_name=coll,
                 field_name=CLASSIFICATION_FIELD,
                 field_schema=models.PayloadSchemaType.KEYWORD,
             )
+        if TENANT_FIELD not in have:
+            await self._client.create_payload_index(
+                collection_name=coll,
+                field_name=TENANT_FIELD,
+                field_schema=models.KeywordIndexParams(
+                    type=models.KeywordIndexType.KEYWORD, is_tenant=True
+                ),
+            )
         self._indexed.add(coll)
 
-    async def ensure_classification_indexes(self) -> list[str]:
-        """Index `classification` on every existing collection under the prefix.
+    async def ensure_payload_indexes(self) -> list[str]:
+        """Index `classification` and `tenant` on every existing collection under the prefix.
 
-        Run at pipeline startup so collections created before the index
-        existed gain it. Returns the collections checked.
+        Run at pipeline startup so collections created before the indexes
+        existed gain them. Returns the collections checked.
         """
         names = [
             c.name
@@ -88,7 +100,7 @@ class VectorIndex:
             if not self._prefix or c.name.startswith(self._prefix)
         ]
         for coll in names:
-            await self._ensure_classification_index(coll)
+            await self._ensure_payload_indexes(coll)
         return names
 
     async def upsert(
@@ -157,6 +169,7 @@ class VectorIndex:
         sources: list[str] | None,
         vector: list[float],
         limit: int,
+        tenant: str,
         filters: dict | None = None,
     ) -> VectorSearchHits:
         # Iterate per source — in the thin MVP we keep one collection per source
@@ -170,7 +183,7 @@ class VectorIndex:
             if not await self._client.collection_exists(coll):
                 continue
             queried.append(coll)
-            qfilter = self._build_filter(filters)
+            qfilter = self._build_filter(filters, tenant=tenant)
             results = await self._client.query_points(
                 collection_name=coll,
                 query=vector,
@@ -195,6 +208,7 @@ class VectorIndex:
         *,
         vector: list[float],
         limit: int,
+        tenant: str,
         filters: dict | None = None,
         classifications: Iterable[str] | None = None,
     ) -> VectorSearchHits:
@@ -208,6 +222,7 @@ class VectorIndex:
         `classifications`, the caller's entitled set, is ANDed with `filters`
         as a payload filter, so points outside it never take a result slot.
         An empty set matches nothing; `None` applies no entitlement filter.
+        `tenant` is always ANDed in; a caller filter on `tenant` raises `ValueError`.
         """
         entitled = None if classifications is None else sorted(classifications)
         if entitled is not None and not entitled:
@@ -217,7 +232,7 @@ class VectorIndex:
             c.name for c in all_collections if not self._prefix or c.name.startswith(self._prefix)
         ]
 
-        qfilter = self._build_filter(filters, classifications=entitled)
+        qfilter = self._build_filter(filters, classifications=entitled, tenant=tenant)
         rankings: list[list[str]] = []
         # Keep a hit lookup so we can rebuild the merged payload/collection at
         # the end without a second round-trip.
@@ -254,8 +269,15 @@ class VectorIndex:
         return VectorSearchHits(merged[:limit], collections=target_names)
 
     def _build_filter(
-        self, filters: dict | None, *, classifications: list[str] | None = None
-    ) -> models.Filter | None:
+        self, filters: dict | None, *, tenant: str, classifications: list[str] | None = None
+    ) -> models.Filter:
+        """The query filter: the caller's filters, the entitled set and the tenant, ANDed.
+
+        The tenant condition is always present and a caller filter cannot name
+        it (add-multi-tenancy-foundations, design D4).
+        """
+        if TENANT_FIELD in (filters or {}):
+            raise ValueError("a search filter cannot name the tenant")
         must: list[models.Condition] = []
         for k, v in (filters or {}).items():
             if isinstance(v, list):
@@ -270,8 +292,7 @@ class VectorIndex:
                     key=CLASSIFICATION_FIELD, match=models.MatchAny(any=list(classifications))
                 )
             )
-        if not must:
-            return None
+        must.append(models.FieldCondition(key=TENANT_FIELD, match=models.MatchValue(value=tenant)))
         return models.Filter(must=must)
 
     async def collection_snapshot_id(self, source: str) -> str | None:

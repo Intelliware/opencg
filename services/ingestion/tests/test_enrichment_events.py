@@ -60,7 +60,7 @@ def _events(valkey: FakeValkey) -> list[dict[str, str]]:
 async def test_new_document_publishes_created_once_and_no_chunk_events(monkeypatch):
     valkey = FakeValkey()
     _patch(monkeypatch, previous=None, valkey=valkey)
-    await pipeline_runner.ingest_documents([_doc()], cfg=openCGConfig())
+    await pipeline_runner.ingest_documents([_doc()], cfg=openCGConfig(), tenant="default")
     assert _events(valkey) == [
         {
             "type": "document_created",
@@ -77,7 +77,7 @@ async def test_new_document_publishes_created_once_and_no_chunk_events(monkeypat
 async def test_changed_document_publishes_updated(monkeypatch):
     valkey = FakeValkey()
     _patch(monkeypatch, previous="old-hash", valkey=valkey)
-    await pipeline_runner.ingest_documents([_doc()], cfg=openCGConfig())
+    await pipeline_runner.ingest_documents([_doc()], cfg=openCGConfig(), tenant="default")
     assert [e["type"] for e in _events(valkey)] == ["document_updated"]
 
 
@@ -85,7 +85,7 @@ async def test_changed_document_publishes_updated(monkeypatch):
 async def test_unchanged_reingest_publishes_nothing(monkeypatch):
     valkey = FakeValkey()
     _patch(monkeypatch, previous="new-hash", valkey=valkey)
-    await pipeline_runner.ingest_documents([_doc()], cfg=openCGConfig())
+    await pipeline_runner.ingest_documents([_doc()], cfg=openCGConfig(), tenant="default")
     assert _events(valkey) == []
 
 
@@ -96,7 +96,9 @@ async def test_valkey_down_leaves_the_ingest_result_unchanged(monkeypatch):
     _patch(monkeypatch, previous=None, valkey=valkey)
     key = {"event": "document_created", "outcome": "error"}
     before = REGISTRY.get_sample_value("opencg_enrichment_events_total", key) or 0.0
-    parents, chunks = await pipeline_runner.ingest_documents([_doc()], cfg=openCGConfig())
+    parents, chunks = await pipeline_runner.ingest_documents(
+        [_doc()], cfg=openCGConfig(), tenant="default"
+    )
     assert (parents, chunks) == (1, 2)
     assert REGISTRY.get_sample_value("opencg_enrichment_events_total", key) == before + 1
 

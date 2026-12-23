@@ -541,10 +541,28 @@ class RelationshipEdge(BaseModel):
     tombstoned_at: datetime | None = None
 
 
+class ConceptSourceRef(BaseModel):
+    """An entitled source of a concept, and the document it belongs to."""
+
+    entity_id: str
+    title: str | None = None
+    document_id: str
+    document_title: str | None = None
+
+
+class EvidenceRef(ConceptSourceRef):
+    """An entitled evidence entity of an edge, with the passage the extractor quoted."""
+
+    source_uri: str | None = None
+    heading_path: str | None = None
+    span: str | None = None
+
+
 class Neighbour(BaseModel):
     edge: RelationshipEdge
     peer: ConceptListItem
     evidence_entity_ids: list[str] = Field(default_factory=list)
+    evidence: list[EvidenceRef] = Field(default_factory=list)
 
 
 class CommunitySummaryRef(BaseModel):
@@ -574,6 +592,7 @@ class CommunityListResponse(BaseModel):
 
 
 class ConceptDetail(Concept):
+    sources: list[ConceptSourceRef] = Field(default_factory=list)
     neighbours_confirmed: list[Neighbour] = Field(default_factory=list)
     neighbours_candidate: list[Neighbour] = Field(default_factory=list)
     community: CommunitySummaryRef | None = None
@@ -764,6 +783,24 @@ class SandboxHistoryTurn(BaseModel):
 class SandboxChatRequest(BaseModel):
     question: str = Field(min_length=1)
     history: list[SandboxHistoryTurn] = Field(default_factory=list)
+    # A catalogue ID from `GET /sandbox/models`; unset means the tenant's default.
+    model: str | None = None
+
+
+class SandboxModel(BaseModel):
+    """One item of `GET /sandbox/models`. Never carries a base URL or key (D7)."""
+
+    id: str
+    label: str
+    provider: str
+    model: str
+    default: bool
+    available: bool
+    unavailable_reason: Literal["not_configured", "no_tool_calling"] | None = None
+    # None when the capability read failed (unknown).
+    tools: bool | None = None
+    thinking: bool = False
+    priced: bool = False
 
 
 class SandboxLimits(BaseModel):
@@ -795,12 +832,16 @@ class SandboxAgentRequest(BaseModel):
     goal: str = Field(min_length=1)
     input: str | None = None
     agents: list[SandboxAgentSpec] = Field(default_factory=list)
+    model: str | None = None
 
 
 class SandboxStartEvent(BaseModel):
     correlation_id: str
     model: str
     provider: str
+    # The catalogue entry that runs this question or run (add-chat-model-selection D8).
+    id: str | None = None
+    label: str | None = None
     prompt_version: str
     # True when the model reports the `thinking` capability and reasoning text is requested.
     reasoning_requested: bool

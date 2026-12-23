@@ -409,6 +409,30 @@ def test_setting_given_to_a_service_that_does_not_read_it(root: Path) -> None:
     ]
 
 
+def test_catalogue_entry_settings_count_as_reads_of_the_catalogue(root: Path) -> None:
+    env = {
+        "OPENCG__PROVIDERS__CHAT_MODELS__ALT__MODEL": "m",
+        "OPENCG__PROVIDERS__CHAT_MODELS__ALT__API_KEY": "",
+    }
+    edit_compose(
+        root,
+        "docker-compose.smoke.yml",
+        lambda s: s["pipeline"].setdefault("environment", {}).update(env),
+    )
+    assert cse.check(root) == []
+
+
+def test_catalogue_entry_setting_needs_a_real_entry_field(root: Path) -> None:
+    edit_compose(
+        root,
+        "docker-compose.smoke.yml",
+        lambda s: s["pipeline"]
+        .setdefault("environment", {})
+        .update(OPENCG__PROVIDERS__CHAT_MODELS__ALT__BOGUS="x"),
+    )
+    assert len(cse.check(root)) == 1
+
+
 def test_overlay_key_must_be_read_too(root: Path) -> None:
     edit_compose(
         root,

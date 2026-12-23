@@ -77,7 +77,7 @@ def test_ingestion_route_failure_message_stays_out_of_spans():
     marker = "LEAK_INGESTION_ROUTE_ERR_3190"
 
     class _FailingRuns:
-        async def list_recent(self):
+        async def list_recent(self, tenant=None):
             raise RuntimeError(f"runs store failed: {marker}")
 
     client = _client(runs=_FailingRuns())

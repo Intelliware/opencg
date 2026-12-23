@@ -106,7 +106,7 @@ def _store(request: Request) -> Any:
 
 
 def _tenant(request: Request) -> str:
-    return request.app.state.cfg.tenant
+    return security.tenant_of(request)
 
 
 async def _is_writer(request: Request) -> bool:

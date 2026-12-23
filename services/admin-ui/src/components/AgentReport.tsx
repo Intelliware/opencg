@@ -9,6 +9,8 @@ export interface AgentReportProps {
   onCite: (label: string, kind: "fragment" | "node") => void;
   /** Labels the run actually produced; a chip for any other label is marked unknown. */
   known?: ReadonlySet<string>;
+  /** The label of the model that planned the run. */
+  modelLabel?: string | null;
 }
 
 const OUTCOME_VARIANT = { done: "default", partial: "secondary", cannot_complete: "destructive" } as const;
@@ -19,7 +21,7 @@ const OUTCOME_VARIANT = { done: "default", partial: "secondary", cannot_complete
  * only when the run produced that label; the rest are marked unknown. What
  * openCG set (the reason, the budget) is worded as ours.
  */
-export function AgentReport({ report, onCite, known }: AgentReportProps) {
+export function AgentReport({ report, onCite, known, modelLabel }: AgentReportProps) {
   const kinds = new Map(report.citations.map((c) => [c.label, c.kind]));
   const resolve = (label: string): "fragment" | "node" | null => {
     if (kinds.has(label)) return kinds.get(label) ?? null;
@@ -55,6 +57,11 @@ export function AgentReport({ report, onCite, known }: AgentReportProps) {
           {OUTCOME_LABEL[report.outcome]}
         </Badge>
         <span className="text-xs text-fg-muted">{"The agent's own account; not verified"}</span>
+        {modelLabel ? (
+          <span className="text-xs text-fg-muted" data-testid="report-model">
+            {`Model: ${modelLabel}`}
+          </span>
+        ) : null}
       </div>
       <p className="text-xs text-fg-muted">Simulated: nothing below has been executed.</p>
       {report.reason ? <p className="text-warning-fg">{`openCG: ${report.reason}.`}</p> : null}
