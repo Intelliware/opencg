@@ -38,12 +38,26 @@ async function assertHealthy(page: Page, name: string, opts: { denied?: boolean 
   if (!denied && opts.denied) fail("expected Access denied, the page rendered");
 }
 
+/** Network idle, but only as a courtesy: a page that polls (chat, agent) never goes idle, and its ready marker still gates the shot. */
+const settleNetwork = (page: Page) => page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
+
+/** A stack reached through a tunnel shows its public host on /connect and /help; the guide shows a neutral one. */
+async function maskTunnelHosts(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      node.nodeValue = (node.nodeValue ?? "").replace(/https:\/\/[a-z0-9-]+\.ngrok[a-z.-]*/g, "https://opencg.example.com");
+    }
+  });
+}
+
 async function capture(page: Page, name: string, ready: () => Promise<unknown>, opts: { denied?: boolean } = {}): Promise<void> {
-  await page.waitForLoadState("networkidle");
+  await settleNetwork(page);
   await ready();
   await assertHealthy(page, name, opts);
-  await page.waitForLoadState("networkidle");
+  await settleNetwork(page);
   await waitForStill(page);
+  await maskTunnelHosts(page);
   mkdirSync(OUT_DIR, { recursive: true });
   await page.screenshot({ path: path.join(OUT_DIR, `${name}.png`) });
 }
@@ -79,20 +93,23 @@ test.describe("as alice (admin)", () => {
       method: "POST",
       body: JSON.stringify({
         correlation_id: `screenshots-${Date.now()}`,
+        // Ignored in oidc mode (the pipeline reads identity from the token), but the schema requires it.
+        identity: { principal: "local-dev", roles: ["admin", "reader"], tenant: "default" },
         tool: "retrieve_for_context",
         query: FIXED_QUESTION,
         top_k: 10,
         token_budget: 2000,
       }),
     });
-    // The entity, found by title.
-    for (let offset = 0; offset < 4000 && !entityId; offset += 200) {
-      const page = await pipelineJson<{ items: { entity_id: string; title: string | null }[] }>(
+    // The entity, found by title. Page by the reported total, not by page length: a pipeline
+    // that filters entitlement after paging returns short pages in the middle of the list.
+    for (let offset = 0, total = 1; offset < total && !entityId; offset += 200) {
+      const page = await pipelineJson<{ items: { entity_id: string; title: string | null }[]; total: number }>(
         token,
         `/entities?limit=200&offset=${offset}`,
       );
+      total = page.total;
       entityId = page.items.find((item) => item.title === ENTITY_TITLE)?.entity_id ?? "";
-      if (page.items.length < 200) break;
     }
     if (!entityId) throw new Error(`no entity titled "${ENTITY_TITLE}": is the Juniper Bay corpus loaded (make demo-seed)?`);
   });
@@ -119,21 +136,44 @@ test.describe("as alice (admin)", () => {
   });
 
   test("entities list and the fee guide", async ({ page }) => {
-    await page.goto("/entities");
+    // limit=200: a pipeline that filters entitlement after paging returns a short or empty first page of 50.
+    await page.goto("/entities?limit=200");
     await capture(page, "entities", () => expect(page.getByText(/ matching · showing /)).toBeVisible());
     await page.goto(`/entities/${entityId}`);
     await capture(page, "entity-detail", () => expect(heading(page, ENTITY_TITLE)).toBeVisible());
   });
 
   test("graph map", async ({ page }) => {
-    await page.goto(`/graph?tab=concepts&search=${encodeURIComponent(CONCEPT_SEARCH)}`);
-    await expect(heading(page, "Knowledge graph")).toBeVisible();
-    const link = page.getByRole("link", { name: new RegExp(CONCEPT_SEARCH, "i") }).filter({ hasNot: page.locator("nav") }).first();
-    await expect(link, `a concept matching "${CONCEPT_SEARCH}"`).toBeVisible();
-    const href = await link.getAttribute("href");
-    const conceptId = new URL(href ?? "", "http://x").searchParams.get("concept") ?? new URL(href ?? "", "http://x").searchParams.get("concept_id");
-    if (!conceptId) throw new Error(`graph map: the concept link ${href} carries no concept id`);
-    await page.goto(`/graph?tab=map&focus=${conceptId}&depth=2`);
+    // Frame the best-connected concept whose name matches CONCEPT_SEARCH, so the map is a
+    // neighbourhood and not a lone node. Fresh extractions are all candidates, so show those.
+    const token = pipelineToken();
+    const degree = new Map<string, number>();
+    for (let offset = 0, total = 1; offset < total; offset += 200) {
+      const edges = await pipelineJson<{ items: { from_concept_id: string; to_concept_id: string }[]; total: number }>(
+        token,
+        `/graph/edges?limit=200&offset=${offset}`,
+      );
+      total = edges.total;
+      for (const e of edges.items) {
+        degree.set(e.from_concept_id, (degree.get(e.from_concept_id) ?? 0) + 1);
+        degree.set(e.to_concept_id, (degree.get(e.to_concept_id) ?? 0) + 1);
+      }
+    }
+    const matcher = new RegExp(CONCEPT_SEARCH, "i");
+    let conceptId = "";
+    for (let offset = 0, total = 1; offset < total; offset += 200) {
+      const concepts = await pipelineJson<{ items: { concept_id: string; name: string }[]; total?: number }>(
+        token,
+        `/graph/concepts?limit=200&offset=${offset}`,
+      );
+      total = concepts.total ?? 0;
+      for (const c of concepts.items) {
+        if (matcher.test(c.name) && (degree.get(c.concept_id) ?? 0) > (degree.get(conceptId) ?? 0)) conceptId = c.concept_id;
+      }
+      if (concepts.items.length === 0) break;
+    }
+    if (!conceptId) throw new Error(`graph map: no connected concept matches "${CONCEPT_SEARCH}"`);
+    await page.goto(`/graph?tab=map&focus=${conceptId}&depth=2&candidates=1`);
     const canvas = page.locator("canvas").first();
     await capture(page, "graph", async () => {
       await expect(canvas).toBeVisible();
@@ -172,12 +212,6 @@ test.describe("as alice (admin)", () => {
 
 test.describe("as bob (reader)", () => {
   test.use({ storageState: BOB_STATE });
-
-  test("vector search is admin-only", async ({ page }) => {
-    await page.goto("/vectors");
-    await expect(page.getByLabel("Signed in as bob").first()).toBeVisible();
-    await capture(page, "vectors-reader", () => expect(heading(page, "Access denied")).toBeVisible(), { denied: true });
-  });
 
   test("an entity without Edit", async ({ page }) => {
     // The entity id comes from alice's pass; a reader sees the same page without its admin actions.

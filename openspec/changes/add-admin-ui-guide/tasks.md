@@ -7,8 +7,8 @@
 
 - [x] 2.1 `services/admin-ui/playwright.screenshots.config.ts` with the fixed conditions (D2), separate from the e2e config
 - [x] 2.2 `e2e/screenshots/capture.ts`: sign in as `alice` (and `bob` for the reader shots), create the fixed query through the pipeline, find records by content, wait for ready markers, capture each page, fail on error, not-found or the unauthenticated banner
-- [ ] 2.3 `Makefile`: `screenshots` target, documented in `make help`, that checks the demo stack is up and the corpus is loaded first
-- [ ] 2.4 Run it on a fresh demo stack; commit `docs/images/admin-ui/*.png`; confirm each is at most 600 KB
+- [x] 2.3 `Makefile`: `screenshots` target, documented in `make help`, that checks the demo stack is up and the corpus is loaded first
+- [x] 2.4 Run it on a fresh demo stack; commit `docs/images/admin-ui/*.png`; confirm each is at most 600 KB
 
 ## 3. Guide and README
 

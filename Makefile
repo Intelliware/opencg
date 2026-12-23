@@ -316,13 +316,13 @@ BASE ?= origin/development
 check-ui-guide: ## Fail if the branch changes admin UI pages or components without updating docs/ADMIN_UI.md (BASE=origin/development)
 	python3 scripts/check-ui-guide.py --base $(BASE)
 
-screenshots: ## Regenerate docs/images/admin-ui/*.png from a running, seeded demo stack (make demo-up && make demo-seed first)
+screenshots: ## Regenerate docs/images/admin-ui/*.png from a running, seeded demo stack (make demo-up && make demo-seed first; SCREENSHOTS_CORPUS_MARKER=<path> if the corpus was seeded from another checkout)
 	@. ./scripts/keycloak-env.sh; \
 	ui_port="$${OPENCG__ADMIN_UI__HOST_PORT:-$$(kenv_get .env OPENCG__ADMIN_UI__HOST_PORT 2>/dev/null)}"; \
 	api_port="$${OPENCG__PIPELINE__HOST_PORT:-$$(kenv_get .env OPENCG__PIPELINE__HOST_PORT 2>/dev/null)}"; \
 	curl -fsS -o /dev/null "http://localhost:$${ui_port:-3000}/" && curl -fsS -o /dev/null "http://localhost:$${api_port:-8000}/readyz" \
 	  || { echo '✗ the demo stack is not reachable (admin UI and pipeline); run: make demo-up && make demo-seed' >&2; exit 1; }; \
-	test -f demo/.corpus/.seeded \
+	test -f "$${SCREENSHOTS_CORPUS_MARKER:-demo/.corpus/.seeded}" \
 	  || { echo '✗ the Juniper Bay corpus is not loaded; run: make demo-up && make demo-seed CORPUS=juniper-bay' >&2; exit 1; }
 	pnpm --filter @opencg/admin-ui exec playwright test -c playwright.screenshots.config.ts
 
