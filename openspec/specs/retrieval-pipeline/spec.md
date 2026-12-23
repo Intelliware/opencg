@@ -312,7 +312,7 @@ When `retrieval.basics.entitle_backfill` is on (the default), hybrid retrieval M
 
 ### Requirement: API action authorization
 
-Every pipeline route other than `/healthz`, `/readyz` and `/metrics` SHALL map to exactly one action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`) and MUST be authorized by the `opencg.admin` policy before its handler runs. A deny MUST return `403` with `code = "forbidden"` and the policy's reason, without performing the action.
+Every pipeline route other than `/healthz`, `/readyz` and `/metrics` SHALL map to exactly one action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `audit.replay`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`) and MUST be authorized by the `opencg.admin` policy before its handler runs. A deny MUST return `403` with `code = "forbidden"` and the policy's reason, without performing the action.
 
 #### Scenario: Reader cannot edit the graph
 
@@ -327,8 +327,8 @@ Every pipeline route other than `/healthz`, `/readyz` and `/metrics` SHALL map t
 
 #### Scenario: Audit routes have their own actions
 
-- **WHEN** a client calls `GET /audit/search` or `POST /audit/{audit_id}/legal-hold`
-- **THEN** the pipeline asks the `opencg.admin` policy for `audit.search` or `audit.legal_hold` respectively, not `audit.read`
+- **WHEN** a client calls `GET /audit/search`, `POST /audit/{audit_id}/legal-hold` or `POST /audit/{audit_id}/replay`
+- **THEN** the pipeline asks the `opencg.admin` policy for `audit.search`, `audit.legal_hold` or `audit.replay` respectively, not `audit.read`
 
 ### Requirement: Default action permissions
 
@@ -379,12 +379,17 @@ The default `opencg.admin` policy SHALL grant `reader` the actions `retrieve`, `
 
 ### Requirement: Readiness requires the current schema
 
-The pipeline's and the ingestion service's `/readyz` SHALL respond `503` when Postgres lacks a table or column that a later init script adds (`060_audit_cost.sql`, `070_access_audit.sql`), naming the missing objects and the script to apply.
+The pipeline's and the ingestion service's `/readyz` SHALL respond `503` when Postgres lacks a table or column that a later init script adds (`060_audit_cost.sql`, `070_access_audit.sql`, `118_audit_replay.sql`), naming the missing objects and the script to apply. Both services share one list, so both wait on `118_audit_replay.sql`.
 
 #### Scenario: Unapplied init script makes the service unready
 
 - **WHEN** an existing volume has `opencg.access_audit_log` but no `opencg.audit_log.auth_method` column
 - **THEN** the pipeline's `/readyz` responds `503` naming `opencg.audit_log.auth_method` and `070_access_audit.sql`
+
+#### Scenario: Missing replay tables make both services unready
+
+- **WHEN** an existing volume lacks `opencg.context_text`
+- **THEN** the pipeline's and the ingestion service's `/readyz` respond `503` naming `opencg.context_text` and `118_audit_replay.sql`
 
 ### Requirement: Keyword retrieval over chunks with English text search
 
@@ -599,3 +604,72 @@ The pipeline's and the ingestion service's `/readyz` SHALL respond `503` when `o
 
 - **WHEN** the description is empty after trimming, longer than 300 characters, or contains a newline
 - **THEN** the response is 422 with `code = "invalid_arguments"`
+
+### Requirement: Replay token accounting
+
+The embedding call of an audit replay in `rerun` mode SHALL be counted on `opencg_tokens_total{stage="audit_replay"}` and on the existing `opencg_cost_usd_total` (or `opencg_cost_unpriced_tokens_total` when unpriced), which keep their labels and gain no `stage`, with an OTel span `pipeline.audit_replay`, and MUST NOT be counted under `hybrid_retrieval`. Each replay SHALL increment `opencg_audit_replays_total{mode,outcome}`.
+
+#### Scenario: A rerun is counted as a replay
+
+- **WHEN** an admin reruns an audit row
+- **THEN** `opencg_tokens_total{stage="audit_replay",direction="in"}` increases by the embedding call's `tokens_in`
+- **AND** `opencg_tokens_total{stage="hybrid_retrieval"}` does not change
+- **AND** `opencg_audit_replays_total{mode="rerun"}` increases by 1
+
+### Requirement: Retrieval explanation for in-process callers
+
+The retrieval stage SHALL return an explanation alongside its result when an in-process caller asks for one. The explanation MUST NOT be part of the `POST /retrieve` response or the MCP tool result, and MUST NOT be placed in a model's context. Explaining MUST NOT change the result: the fragments, their order and their scores are the same with or without it.
+
+#### Scenario: Explanation matches the result
+
+- **WHEN** an in-process caller retrieves the same request twice, once asking for an explanation
+- **THEN** both results contain the same fragments in the same order with the same scores
+- **AND** the explanation's final ranks are 1 to n in that order
+
+#### Scenario: Not exposed to clients or models
+
+- **WHEN** a client calls `POST /retrieve` or the MCP `retrieve_for_context` tool
+- **THEN** the response contains no explanation field
+
+### Requirement: Per-fragment explanation
+
+For each returned fragment the explanation SHALL give its rank and score in the dense leg and in the keyword leg (or that the leg didn't return it), its fused score and final rank, its rerank score when rerank is enabled, whether it replaced a superseded version, and the tokens it counted against the budget.
+
+#### Scenario: Leg ranks are reported
+
+- **WHEN** a fragment is the 2nd dense hit and the 1st keyword hit
+- **THEN** its explanation reports dense rank 2 with its similarity and keyword rank 1 with its keyword score
+
+#### Scenario: A fragment found by one leg only
+
+- **WHEN** a fragment is returned by the keyword leg and not by the dense leg
+- **THEN** its explanation says the dense leg didn't return it
+
+### Requirement: Retrieval funnel
+
+The explanation SHALL give a funnel for the request: the candidates from each leg, the candidates after fusion, those removed as superseded, those cut for the token budget with their titles, and those returned.
+
+#### Scenario: Budget cuts are named
+
+- **WHEN** two entitled candidates are cut because the token budget is full
+- **THEN** the funnel counts two cut for budget and lists their titles
+
+### Requirement: Explanations reveal nothing about hidden rows
+
+Every rank, count and title in an explanation SHALL be computed over the candidates the caller may read, so no part of it depends on rows hidden from the caller. Only when the caller is allowed `audit.search` MUST the funnel also report how many candidates entitlement removed.
+
+#### Scenario: A reader's ranks skip hidden candidates
+
+- **WHEN** a principal with roles `["reader"]` retrieves, and the dense leg's 1st hit is a confidential chunk the reader can't see
+- **THEN** the reader's explanation gives the first visible dense hit rank 1
+- **AND** the funnel's counts match those for a catalogue without the confidential chunk
+
+#### Scenario: Admins see the entitlement step
+
+- **WHEN** a principal allowed `audit.search` retrieves, and entitlement removes three candidates
+- **THEN** the funnel reports three removed by entitlement
+
+#### Scenario: Readers don't see the entitlement step
+
+- **WHEN** a principal with roles `["reader"]` retrieves
+- **THEN** the funnel has no entitlement count
