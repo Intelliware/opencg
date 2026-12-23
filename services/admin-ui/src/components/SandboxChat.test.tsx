@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { EVENTS } from "./fixtures-sandbox";
+import { EVENTS, MODELS } from "./fixtures-sandbox";
 import { SandboxChat } from "./SandboxChat";
+import { sentBody, stubFetch } from "./test-fetch";
 
 vi.mock("react-force-graph-2d", () => ({ default: () => null }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
@@ -30,7 +31,7 @@ describe("SandboxChat", () => {
   });
 
   it("renders markup in an answer literally, with citation chips for known labels only", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream(sse(EVENTS))));
+    stubFetch(stream(sse(EVENTS)));
     render(<SandboxChat />);
     await ask("How does onboarding work?");
     const text = await screen.findByTestId("answer-text");
@@ -43,7 +44,7 @@ describe("SandboxChat", () => {
   });
 
   it("a chip opens the Sources tab with the fragment highlighted", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream(sse(EVENTS))));
+    stubFetch(stream(sse(EVENTS)));
     render(<SandboxChat />);
     await ask("How does onboarding work?");
     fireEvent.click(await screen.findByRole("button", { name: "Show source F1" }));
@@ -52,7 +53,7 @@ describe("SandboxChat", () => {
   });
 
   it("links the not-configured state to the help page", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ detail: { code: "sandbox_unavailable", message: "x" } }, { status: 503 })));
+    stubFetch(Response.json({ detail: { code: "sandbox_unavailable", message: "x" } }, { status: 503 }));
     render(<SandboxChat />);
     await ask("hello");
     expect(await screen.findByRole("link", { name: /help/i })).toHaveAttribute("href", "/help");
@@ -62,7 +63,7 @@ describe("SandboxChat", () => {
     const withReasoning = EVENTS.map((e) =>
       e.event === "model_turn" && e.data.turn === 1 ? { ...e, data: { ...e.data, reasoning: "I should search." } } : e,
     ) as typeof EVENTS;
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream(sse(withReasoning))));
+    stubFetch(stream(sse(withReasoning)));
     render(<SandboxChat />);
     await ask("How does onboarding work?");
     expect(await screen.findByText("The model’s own account; not verified")).toBeInTheDocument();
@@ -77,14 +78,14 @@ describe("SandboxChat", () => {
     [401, { message: "Sign in again." }, /Sign in again\./],
     [503, { detail: { code: "sandbox_limiter_unavailable", message: "Rate limiter is unavailable." } }, /Rate limiter is unavailable\./],
   ])("shows the state for a %s answer", async (status, body, expected) => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body, { status, headers: { "retry-after": "90" } })));
+    stubFetch(Response.json(body, { status, headers: { "retry-after": "90" } }));
     render(<SandboxChat />);
     await ask("hello");
     expect(await screen.findByRole("alert")).toHaveTextContent(expected);
   });
 
   it("shows a reason under each source and the funnel at the top of the context window", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream(sse(EVENTS))));
+    stubFetch(stream(sse(EVENTS)));
     render(<SandboxChat />);
     await ask("How does onboarding work?");
     fireEvent.click(await screen.findByRole("button", { name: "Show source F1" }));
@@ -94,7 +95,7 @@ describe("SandboxChat", () => {
   });
 
   it("highlights a concept's fragments, and a fragment's concepts", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream(sse(EVENTS))));
+    stubFetch(stream(sse(EVENTS)));
     render(<SandboxChat />);
     await ask("How does onboarding work?");
     await screen.findByTestId("answer-text");
@@ -107,5 +108,26 @@ describe("SandboxChat", () => {
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Graph" }));
     expect((await screen.findByRole("button", { name: /^Buddy programme/ })).closest("li")).toHaveAttribute("data-highlighted", "true");
     expect(screen.getByRole("button", { name: /^Laptop policy/ }).closest("li")).not.toHaveAttribute("data-highlighted");
+  });
+  it("sends the chosen model with each question and labels the answer with it", async () => {
+    const withLabel = EVENTS.map((e) => (e.event === "start" ? { ...e, data: { ...e.data, id: "qwen_local", label: MODELS[1].label } } : e));
+    const fetchMock = stubFetch(stream(sse(withLabel)));
+    render(<SandboxChat />);
+    const select = await screen.findByLabelText("Model");
+    expect(select).toHaveValue("gemma_cloud");
+    fireEvent.change(select, { target: { value: "qwen_local" } });
+    await ask("How does onboarding work?");
+    await screen.findByTestId("answer-text");
+    expect(sentBody(fetchMock).model).toBe("qwen_local");
+    expect(screen.getByText(MODELS[1].label, { selector: "span" })).toBeInTheDocument();
+  });
+
+  it("sends no model when the list is empty", async () => {
+    const fetchMock = stubFetch(stream(sse(EVENTS)), []);
+    render(<SandboxChat />);
+    await ask("How does onboarding work?");
+    await screen.findByTestId("answer-text");
+    expect(screen.queryByLabelText("Model")).toBeNull();
+    expect(sentBody(fetchMock)).not.toHaveProperty("model");
   });
 });

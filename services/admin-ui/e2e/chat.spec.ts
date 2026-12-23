@@ -122,4 +122,15 @@ test.describe("as bob (reader)", () => {
     await openContextFunnel(page);
     await expect(page.locator('[data-stage="entitlement"]')).toHaveCount(0);
   });
+
+  test("a reader chooses the non-default model and sees its label on the answer", async ({ page }) => {
+    await page.goto("/chat");
+    // The smoke overlay configures two models; `Smoke chat` is the default.
+    const picker = page.getByLabel("Model");
+    await expect(picker).toHaveValue("smoke_chat");
+    await picker.selectOption("smoke_alt");
+    await ask(page, QUESTION);
+    // The answer's model label is a <span>; the picker's <option> also reads "Smoke chat (alt)".
+    await expect(page.locator("span", { hasText: /^Smoke chat \(alt\)$/ })).toBeVisible();
+  });
 });

@@ -38,3 +38,16 @@ services:
       OPENCG__PROVIDERS__CHAT__BASE_URL: http://smoke-chat:11434
       OPENCG__PROVIDERS__CHAT__MODEL: smoke-chat
       OPENCG__PROVIDERS__CHAT__API_KEY: ""
+      # Two catalogue entries on the same stub, so the model choice is testable
+      # (add-chat-model-selection): `smoke_chat` is the default, `smoke_alt` is not.
+      OPENCG__PROVIDERS__CHAT_MODELS__SMOKE_CHAT__LABEL: Smoke chat
+      OPENCG__PROVIDERS__CHAT_MODELS__SMOKE_CHAT__PROVIDER: ollama
+      OPENCG__PROVIDERS__CHAT_MODELS__SMOKE_CHAT__BASE_URL: http://smoke-chat:11434
+      OPENCG__PROVIDERS__CHAT_MODELS__SMOKE_CHAT__MODEL: smoke-chat
+      OPENCG__PROVIDERS__CHAT_MODELS__SMOKE_CHAT__API_KEY: ""
+      OPENCG__PROVIDERS__CHAT_MODELS__SMOKE_CHAT__DEFAULT: "true"
+      OPENCG__PROVIDERS__CHAT_MODELS__SMOKE_ALT__LABEL: Smoke chat (alt)
+      OPENCG__PROVIDERS__CHAT_MODELS__SMOKE_ALT__PROVIDER: ollama
+      OPENCG__PROVIDERS__CHAT_MODELS__SMOKE_ALT__BASE_URL: http://smoke-chat:11434
+      OPENCG__PROVIDERS__CHAT_MODELS__SMOKE_ALT__MODEL: smoke-chat-alt
+      OPENCG__PROVIDERS__CHAT_MODELS__SMOKE_ALT__API_KEY: ""

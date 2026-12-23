@@ -151,6 +151,8 @@ export interface SandboxTurnView {
   context: Extract<SandboxEvent, { event: "context" }>["data"] | null;
   usage: Extract<SandboxEvent, { event: "usage" }>["data"]["usage"] | null;
   model: string | null;
+  /** The catalogue label of the model that ran, falling back to its name. */
+  modelLabel: string | null;
   error: { code: string; message: string } | null;
 }
 
@@ -163,6 +165,7 @@ export function turnView(events: readonly SandboxEvent[]): SandboxTurnView {
     context: null,
     usage: null,
     model: null,
+    modelLabel: null,
     error: null,
   };
   for (const e of events) {
@@ -170,7 +173,10 @@ export function turnView(events: readonly SandboxEvent[]): SandboxTurnView {
     else if (e.event === "graph_context") view.graph = e.data;
     else if (e.event === "context") view.context = e.data;
     else if (e.event === "usage") view.usage = e.data.usage;
-    else if (e.event === "start") view.model = e.data.model;
+    else if (e.event === "start") {
+      view.model = e.data.model;
+      view.modelLabel = e.data.label || e.data.model;
+    }
     else if (e.event === "error") view.error = e.data;
   }
   return view;

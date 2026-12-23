@@ -19,9 +19,13 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from opencg_shared import RetrievalRequest, record_request
 from opencg_shared.authz import PolicyUnavailable, access_audit_row
-from opencg_shared.config import ProviderEndpoint
 from opencg_shared.metrics import record_sandbox_agent_run, record_sandbox_turn
-from opencg_shared.types import SandboxAgentRequest, SandboxChatRequest, SandboxErrorEvent
+from opencg_shared.types import (
+    SandboxAgentRequest,
+    SandboxChatRequest,
+    SandboxErrorEvent,
+    SandboxModel,
+)
 from pydantic import ValidationError
 from starlette.background import BackgroundTask
 
@@ -36,24 +40,25 @@ from opencg_pipeline.sandbox.limits import (
     RateLimited,
 )
 from opencg_pipeline.sandbox.loop import ToolOutcome, run_question
+from opencg_pipeline.sandbox.models import (
+    Catalogue,
+    chat_configured,
+    resolve_model,
+    serialise,
+)
 from opencg_pipeline.sandbox.tools import TOOL_ACTIONS, offered_tools
 
 log = logging.getLogger(__name__)
 
 router = APIRouter()
 
+__all__ = ["chat_configured", "router"]
+
 TOOL = "sandbox"
 AGENT_TOOL = "sandbox-agent"
 _RETRIEVE_KEYS = {"query", "top_k", "token_budget", "filters"}
 _TRAVERSE_KEYS = {"concept_id", "types", "depth", "limit", "include_candidates"}
 _LOOKUP_KEYS = {"query", "limit"}
-
-
-def chat_configured(endpoint: ProviderEndpoint | None) -> bool:
-    """A chat endpoint with a model; an Ollama Cloud endpoint also needs its API key."""
-    if endpoint is None or not endpoint.model or not endpoint.base_url:
-        return False
-    return endpoint.provider != "ollama-cloud" or bool(endpoint.api_key)
 
 
 def _refuse(status: int, code: str, message: str, headers: dict[str, str] | None = None):
@@ -66,12 +71,27 @@ def _sse(name: str, payload: Any) -> str:
     return f"event: {name}\ndata: {payload.model_dump_json()}\n\n"
 
 
+@router.get("/sandbox/models")
+async def sandbox_models(request: Request) -> list[SandboxModel]:
+    """The models the caller's tenant may use: its default first, then configuration order (D2, D7).
+
+    Allowed to a caller holding `sandbox.chat` or `sandbox.agent` (D11), enforced by the
+    guard. An empty list means no model for the tenant; the chat and agent routes then 503.
+    """
+    ident = security.auth_of(request).identity
+    catalogue: Catalogue | None = getattr(request.app.state, "sandbox_models", None)
+    if catalogue is None or not request.app.state.cfg.sandbox.enabled:
+        return []
+    default = catalogue.default_for(ident.tenant)
+    default_id = default.id if default is not None else None
+    return [serialise(e, default_id) for e in catalogue.for_tenant(ident.tenant)]
+
+
 @router.post("/sandbox/chat")
 async def sandbox_chat(body: SandboxChatRequest, request: Request) -> StreamingResponse:
     state = request.app.state
     sandbox_cfg = state.cfg.sandbox
-    chat = getattr(state, "sandbox_chat", None)
-    if not sandbox_cfg.enabled or chat is None:
+    if not sandbox_cfg.enabled:
         raise _refuse(
             503,
             "sandbox_unavailable",
@@ -99,6 +119,8 @@ async def sandbox_chat(body: SandboxChatRequest, request: Request) -> StreamingR
         )
 
     ident = security.auth_of(request).identity
+    chosen = resolve_model(state, ident, body.model)
+    chat = chosen.chat
     lease = await _admit(
         request,
         limit_message=f"You have reached {sandbox_cfg.turns_per_hour} questions this hour.",
@@ -125,9 +147,11 @@ async def sandbox_chat(body: SandboxChatRequest, request: Request) -> StreamingR
                 sandbox_cfg=sandbox_cfg,
                 correlation_id=cid,
                 tenant=ident.tenant,
-                think=bool(getattr(state, "sandbox_think", False)),
+                think=chosen.think,
                 tokens_per_char=state.cfg.retrieval.tokens_per_char,
                 graph_lookup=graph_lookup,
+                model_id=chosen.id,
+                model_label=chosen.label,
             ):
                 yield _sse(name, payload)
         except Exception:
@@ -147,8 +171,7 @@ async def sandbox_chat(body: SandboxChatRequest, request: Request) -> StreamingR
 async def sandbox_agent(body: SandboxAgentRequest, request: Request) -> StreamingResponse:
     state = request.app.state
     sandbox_cfg = state.cfg.sandbox
-    chat = getattr(state, "sandbox_chat", None)
-    if not sandbox_cfg.enabled or chat is None:
+    if not sandbox_cfg.enabled:
         raise _refuse(
             503,
             "sandbox_unavailable",
@@ -176,6 +199,8 @@ async def sandbox_agent(body: SandboxAgentRequest, request: Request) -> Streamin
         )
 
     ident = security.auth_of(request).identity
+    chosen = resolve_model(state, ident, body.model)
+    chat = chosen.chat
     lease = await _admit(
         request,
         busy_message="Your previous sandbox request is still running.",
@@ -208,10 +233,12 @@ async def sandbox_agent(body: SandboxAgentRequest, request: Request) -> Streamin
                 sandbox_cfg=sandbox_cfg,
                 correlation_id=cid,
                 tenant=ident.tenant,
-                think=bool(getattr(state, "sandbox_think", False)),
+                think=chosen.think,
                 tokens_per_char=state.cfg.retrieval.tokens_per_char,
                 graph_lookup=graph_lookup,
                 tracer=getattr(state, "tracer", None),
+                model_id=chosen.id,
+                model_label=chosen.label,
             ):
                 yield _sse(name, payload)
         except Exception:
