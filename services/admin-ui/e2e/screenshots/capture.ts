@@ -14,7 +14,16 @@ import { ALICE_STATE, BOB_STATE, OIDC_ISSUER, PIPELINE_URL, REPO_ROOT } from "..
 import { waitForStill } from "../settle";
 
 const OUT_DIR = path.join(REPO_ROOT, "docs/images/admin-ui");
-const FIXED_QUESTION = "What fees does Juniper Bay charge on a personal banking account?";
+/** A small fixed set of realistic questions, so the queries list shows varied rows. The first one also feeds the audit-trail shot. */
+const QUESTIONS = [
+  "What fees does Juniper Bay charge on a personal banking account?",
+  "What is the cut-off time for same-day wire transfers?",
+  "At what amount does a payment trigger a manual fraud review?",
+  "Can a customer send a real-time payment above CAD 25,000?",
+  "How does a customer make a complaint and how long does it take to resolve?",
+  "How are non-sufficient-funds fees reversed?",
+];
+const FIXED_QUESTION = QUESTIONS[0];
 const VECTOR_QUERY = "personal banking account monthly fees";
 const ENTITY_TITLE = "Personal Banking Fee Guide";
 /** Concept search term; the first concept it finds frames the map. Override with SCREENSHOT_CONCEPT. */
@@ -88,19 +97,24 @@ test.describe("as alice (admin)", () => {
 
   test.beforeAll(async () => {
     const token = pipelineToken();
-    // The query the queries pages show: a fixed question as a fixed demo persona.
-    await pipelineJson(token, "/retrieve", {
-      method: "POST",
-      body: JSON.stringify({
-        correlation_id: `screenshots-${Date.now()}`,
-        // Ignored in oidc mode (the pipeline reads identity from the token), but the schema requires it.
-        identity: { principal: "local-dev", roles: ["admin", "reader"], tenant: "default" },
-        tool: "retrieve_for_context",
-        query: FIXED_QUESTION,
-        top_k: 10,
-        token_budget: 2000,
-      }),
-    });
+    // The queries the queries pages show: fixed questions as a fixed demo persona, each
+    // skipped if the recent audit log already has it (the log is append-only).
+    const recent = await pipelineJson<{ items: { query: string | null }[] }>(token, "/audit/recent?limit=200");
+    const seen = new Set(recent.items.map((row) => row.query));
+    for (const question of QUESTIONS.filter((q) => !seen.has(q))) {
+      await pipelineJson(token, "/retrieve", {
+        method: "POST",
+        body: JSON.stringify({
+          correlation_id: `screenshots-${Date.now()}`,
+          // Ignored in oidc mode (the pipeline reads identity from the token), but the schema requires it.
+          identity: { principal: "local-dev", roles: ["admin", "reader"], tenant: "default" },
+          tool: "retrieve_for_context",
+          query: question,
+          top_k: 10,
+          token_budget: 2000,
+        }),
+      });
+    }
     // The entity, found by title. Page by the reported total, not by page length: a pipeline
     // that filters entitlement after paging returns short pages in the middle of the list.
     for (let offset = 0, total = 1; offset < total && !entityId; offset += 200) {
@@ -144,8 +158,8 @@ test.describe("as alice (admin)", () => {
   });
 
   test("graph map", async ({ page }) => {
-    // Frame the best-connected concept whose name matches CONCEPT_SEARCH, so the map is a
-    // neighbourhood and not a lone node. Fresh extractions are all candidates, so show those.
+    // Frame a concept whose name matches CONCEPT_SEARCH and has 8 to 15 neighbours at depth 1, so the map
+    // is a readable neighbourhood: neither a lone node nor a hairball. Fresh extractions are all candidates, so show those.
     const token = pipelineToken();
     const degree = new Map<string, number>();
     for (let offset = 0, total = 1; offset < total; offset += 200) {
@@ -168,12 +182,15 @@ test.describe("as alice (admin)", () => {
       );
       total = concepts.total ?? 0;
       for (const c of concepts.items) {
-        if (matcher.test(c.name) && (degree.get(c.concept_id) ?? 0) > (degree.get(conceptId) ?? 0)) conceptId = c.concept_id;
+        const d = degree.get(c.concept_id) ?? 0;
+        // A readable neighbourhood: 8 to 15 neighbours, the closest to 10 among matching names.
+        if (!matcher.test(c.name) || d < 8 || d > 15) continue;
+        if (!conceptId || Math.abs(d - 10) < Math.abs((degree.get(conceptId) ?? 0) - 10)) conceptId = c.concept_id;
       }
       if (concepts.items.length === 0) break;
     }
-    if (!conceptId) throw new Error(`graph map: no connected concept matches "${CONCEPT_SEARCH}"`);
-    await page.goto(`/graph?tab=map&focus=${conceptId}&depth=2&candidates=1`);
+    if (!conceptId) throw new Error(`graph map: no concept matching "${CONCEPT_SEARCH}" has 8 to 15 neighbours (set SCREENSHOT_CONCEPT)`);
+    await page.goto(`/graph?tab=map&focus=${conceptId}&depth=1&candidates=1`);
     const canvas = page.locator("canvas").first();
     await capture(page, "graph", async () => {
       await expect(canvas).toBeVisible();
