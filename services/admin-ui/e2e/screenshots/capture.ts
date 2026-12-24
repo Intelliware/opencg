@@ -106,7 +106,7 @@ test.describe("as alice (admin)", () => {
         method: "POST",
         body: JSON.stringify({
           correlation_id: `screenshots-${Date.now()}`,
-          // Ignored in oidc mode (the pipeline reads identity from the token), but the schema requires it.
+          // Ignored in oidc mode (the pipeline reads identity from the token), but the request schema still requires it.
           identity: { principal: "local-dev", roles: ["admin", "reader"], tenant: "default" },
           tool: "retrieve_for_context",
           query: question,
@@ -115,8 +115,7 @@ test.describe("as alice (admin)", () => {
         }),
       });
     }
-    // The entity, found by title. Page by the reported total, not by page length: a pipeline
-    // that filters entitlement after paging returns short pages in the middle of the list.
+    // The entity, found by title, paging through the list.
     for (let offset = 0, total = 1; offset < total && !entityId; offset += 200) {
       const page = await pipelineJson<{ items: { entity_id: string; title: string | null }[]; total: number }>(
         token,
@@ -150,15 +149,14 @@ test.describe("as alice (admin)", () => {
   });
 
   test("entities list and the fee guide", async ({ page }) => {
-    // limit=200: a pipeline that filters entitlement after paging returns a short or empty first page of 50.
-    await page.goto("/entities?limit=200");
+    await page.goto("/entities");
     await capture(page, "entities", () => expect(page.getByText(/ matching · showing /)).toBeVisible());
     await page.goto(`/entities/${entityId}`);
     await capture(page, "entity-detail", () => expect(heading(page, ENTITY_TITLE)).toBeVisible());
   });
 
   test("graph map", async ({ page }) => {
-    // Frame a concept whose name matches CONCEPT_SEARCH and has 8 to 15 neighbours at depth 1, so the map
+    // Frame a concept (preferably one whose name matches CONCEPT_SEARCH) that has 8 to 15 neighbours at depth 1, so the map
     // is a readable neighbourhood: neither a lone node nor a hairball. Fresh extractions are all candidates, so show those.
     const token = pipelineToken();
     const degree = new Map<string, number>();
@@ -175,6 +173,8 @@ test.describe("as alice (admin)", () => {
     }
     const matcher = new RegExp(CONCEPT_SEARCH, "i");
     let conceptId = "";
+    let fallbackId = "";
+    const closer = (id: string, best: string) => !best || Math.abs((degree.get(id) ?? 0) - 10) < Math.abs((degree.get(best) ?? 0) - 10);
     for (let offset = 0, total = 1; offset < total; offset += 200) {
       const concepts = await pipelineJson<{ items: { concept_id: string; name: string }[]; total?: number }>(
         token,
@@ -184,12 +184,15 @@ test.describe("as alice (admin)", () => {
       for (const c of concepts.items) {
         const d = degree.get(c.concept_id) ?? 0;
         // A readable neighbourhood: 8 to 15 neighbours, the closest to 10 among matching names.
-        if (!matcher.test(c.name) || d < 8 || d > 15) continue;
-        if (!conceptId || Math.abs(d - 10) < Math.abs((degree.get(conceptId) ?? 0) - 10)) conceptId = c.concept_id;
+        if (d < 8 || d > 15) continue;
+        if (closer(c.concept_id, fallbackId)) fallbackId = c.concept_id;
+        if (matcher.test(c.name) && closer(c.concept_id, conceptId)) conceptId = c.concept_id;
       }
       if (concepts.items.length === 0) break;
     }
-    if (!conceptId) throw new Error(`graph map: no concept matching "${CONCEPT_SEARCH}" has 8 to 15 neighbours (set SCREENSHOT_CONCEPT)`);
+    // A fresh extraction may leave no matching name well connected; then frame the best-connected concept of any name.
+    conceptId = conceptId || fallbackId;
+    if (!conceptId) throw new Error("graph map: no concept has 8 to 15 neighbours (is the corpus ingested and extracted?)");
     await page.goto(`/graph?tab=map&focus=${conceptId}&depth=1&candidates=1`);
     const canvas = page.locator("canvas").first();
     await capture(page, "graph", async () => {
