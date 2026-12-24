@@ -213,23 +213,35 @@ make demo-up && make demo-seed     # signed-in stack, demo personas, all three p
 
 Then connect Claude Code, Claude Desktop or Cursor and follow the scripts in [`docs/DEMO.md`](./docs/DEMO.md).
 
+## See it in action
+
+These screenshots show the admin UI running on the synthetic Juniper Bay Financial Group corpus, a fictional bank that ships with the demo. [`docs/ADMIN_UI.md`](./docs/ADMIN_UI.md) walks through every page.
+
+![The Overview page with summary tiles and a chart of audited retrievals per day.](docs/images/admin-ui/overview.png)
+
+**[Overview](./docs/ADMIN_UI.md#overview):** how many queries, entities and candidate relationships you have, at a glance.
+
+![An audit record showing who asked a question, the tokens used and the fragments returned.](docs/images/admin-ui/query-detail.png)
+
+**[A query's audit trail](./docs/ADMIN_UI.md#queries):** who asked, what it cost and which fragments came back.
+
+![The knowledge graph map with concepts and relationships.](docs/images/admin-ui/graph.png)
+
+**[The knowledge graph](./docs/ADMIN_UI.md#graph):** concepts and relationships extracted from your documents.
+
+![An entity page showing a document's description, metadata, lineage and body.](docs/images/admin-ui/entity-detail.png)
+
+**[An entity page](./docs/ADMIN_UI.md#entities):** one document with its metadata, lineage and body.
+
+![Semantic search results ranked by similarity score.](docs/images/admin-ui/vectors.png)
+
+**[Semantic search](./docs/ADMIN_UI.md#vectors):** find content by meaning, with a score and source for each hit.
+
 ## Admin UI
 
-| Page | What it shows |
-|---|---|
-| `/` | Overview: recent queries, entity and candidate-edge counts, connectors, top sources |
-| `/queries` | Recent retrievals with audit detail: tokens, fragments, principal, latency |
-| `/vectors` | Search the catalogue by meaning, with score, source and snippet |
-| `/entities` | Browse, filter and sort entities, with each document's quality score; open one for its description, its model-written understanding (which you can rate), its lineage, or to tombstone it |
-| `/ingestion` | Connectors and their configured sources, recent runs, and a "Run now" form for git ingests |
-| `/graph` | An interactive map of the knowledge graph, plus concept search, candidate review and the relationship vocabulary |
-| `/chat` | Test: ask a question and see how the answer was built: the model's tool calls, the context it read, why each source was chosen, the graph behind it and the source of each citation |
-| `/agent` | Test: simulate an orchestrator agent. Give it a goal and see how it finds context in openCG and plans work for other agents; lookups are real, actions are simulated |
-| `/help` | Whether the services are answering, how to connect an AI tool, and every keyboard shortcut |
+The admin UI at `http://localhost:3000` is where you browse the catalogue, explore the knowledge graph, read the audit log, start ingestion runs, test answers in Chat and connect AI tools. Press `⌘K` (or `Ctrl+K`) to jump to any page or action, and `?` to see every keyboard shortcut.
 
-Press `⌘K` (or `Ctrl+K`) to jump to any page or action, and `?` to see every keyboard shortcut; [`docs/ADMIN_UI.md`](./docs/ADMIN_UI.md) covers the palette, shortcuts, themes and sign-in modes.
-
-When an action fails, the admin UI tells you why and leaves the page as it was. Deleting, tombstoning or deprecating something asks you to confirm first.
+[`docs/ADMIN_UI.md`](./docs/ADMIN_UI.md) covers every page, the palette, shortcuts, themes and sign-in modes.
 
 ## Status and roadmap
 

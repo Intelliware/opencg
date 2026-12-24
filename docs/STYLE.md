@@ -24,11 +24,12 @@ The README answers a newcomer's questions in the order they ask them. Its H2 sec
 3. `## How it works`: the stages as a table, a diagram, the components with their ports, and how sign-in works.
 4. `## Use it from your AI tools`: the MCP tools by job, and the config for each main client.
 5. `## Try the demo`
-6. `## Admin UI`
-7. `## Status and roadmap`
-8. `## Documentation`: a table linking every file in `docs/`.
-9. `## Contributing`
-10. `## License`
+6. `## See it in action`: four to six screenshots of the main pages with alt text, one line each, linking to `docs/ADMIN_UI.md`.
+7. `## Admin UI`
+8. `## Status and roadmap`
+9. `## Documentation`: a table linking every file in `docs/`.
+10. `## Contributing`
+11. `## License`
 
 Reference material, such as endpoint lists, table schemas, business rules and test tiers, goes in `docs/` or `CONTRIBUTING.md`, and the README links to it.
 
@@ -62,5 +63,6 @@ Reference material, such as endpoint lists, table schemas, business rules and te
 | Every image has alt text | All |
 | Every relative link points at a file that exists, and every `#anchor` at a heading in it | All |
 | The file opens with an H1 and then a paragraph | `docs/*.md` |
+| No PNG is over 600 KB | `docs/images/` |
 
 The check catches clear breaches; reviewers judge the rest by eye. If a rule turns out to be wrong, change it in `scripts/check-docs.py` and on this page in the same pull request. There are no per-file exemptions.
