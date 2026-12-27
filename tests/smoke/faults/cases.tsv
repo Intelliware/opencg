@@ -1,10 +1,14 @@
 # Observability negative-check cases (tab-separated):
 # name<TAB>override_file<TAB>expected_failure_regex<TAB>required_earlier_pass_text
 #
-# Strings match the fail/pass lines in tests/smoke/run.sh:
-#   - tempo-exporter-removed: fail at Tempo trace check (~line 880),
-#     earlier pass at Prometheus targets up (~line 839).
-#   - ingestion-metrics-unscraped: fail at Prometheus targets check (~line 838),
-#     earlier pass at Tempo ready (~line 827).
+# Strings match the fail/pass lines in tests/smoke/run.sh. Match a stable part of
+# a line, never a whole line holding a list (targets, spans) that can grow:
+#   - tempo-exporter-removed: fail at the Tempo trace check ("Tempo trace for
+#     correlation_id"), earlier pass at the Prometheus targets check.
+#   - ingestion-metrics-unscraped: fail at the Prometheus targets check, earlier
+#     pass at "Tempo is ready".
+#   - loki-log-export-off: fail at the Loki call-lines check ("Loki lines for
+#     correlation_id"), earlier pass at the Tempo trace check.
 tempo-exporter-removed	tests/smoke/faults/tempo-exporter-removed.yml	Tempo trace for correlation_id .* not complete	Prometheus targets up: pipeline ingestion mcp-server
 ingestion-metrics-unscraped	tests/smoke/faults/ingestion-metrics-unscraped.yml	Prometheus targets not up within [0-9]+s:.*ingestion	Tempo is ready
+loki-log-export-off	tests/smoke/faults/loki-log-export-off.yml	Loki lines for correlation_id .*: no lines from	one trace_id, correlation_id on every span
