@@ -39,7 +39,6 @@ const NEVER_LISTED_COMPONENTS = new Set([
 ]);
 
 function ownerOf(route: string): RedesignItem | null {
-  if (route === "/") return "redesign-admin-overview";
   if (route.startsWith("/graph") || route === "/vectors") return "redesign-admin-graph-and-vectors";
   if (["/entities", "/queries", "/ingestion"].some((page) => route.startsWith(page))) {
     return "redesign-admin-data-pages";
@@ -128,8 +127,8 @@ const story = (overrides: Partial<StoryException>): StoryException => ({
   component: "StatCard",
   rule: "color-contrast",
   target: ".tremor-Card-root",
-  reason: "Replaced by the overview cards",
-  roadmapItem: "redesign-admin-overview",
+  reason: "Replaced by the data table",
+  roadmapItem: "redesign-admin-data-pages",
   ...overrides,
 });
 
@@ -154,7 +153,7 @@ describe("the route exceptions", () => {
       expect.arrayContaining(["a selector list", SHELL_HIT]),
     );
     expect(routeProblems(route({ target: "main a[" }))).toContain("not a valid selector");
-    expect(routeProblems(route({ roadmapItem: "redesign-admin-overview" }))).toContain(
+    expect(routeProblems(route({ roadmapItem: "redesign-admin-graph-and-vectors" }))).toContain(
       "owned by redesign-admin-data-pages",
     );
     expect(routeProblems(route({ route: "/e2e-fault" }))).toContain("not a gate route");
@@ -176,15 +175,17 @@ describe("the story exceptions", () => {
     expect(storyProblems(story({ story: "admin-usermenu--oidc" }))).toContain("story of another component");
   });
 
-  it("are only BreakdownCard's Tremor legend, for the overview rebuild", () => {
-    // Widening this list is a decision for the owner, not a quiet edit.
-    // The target too: "ol" or "*" would hide every list finding in the story.
-    expect(
-      STORY_EXCEPTIONS.map((entry) => [entry.story, entry.component, entry.rule, entry.target, entry.roadmapItem]),
-    ).toEqual([
-      ["admin-breakdowncard--default", "BreakdownCard", "list", "ol.tremor-Legend-root", "redesign-admin-overview"],
-      ["admin-breakdowncard--default", "BreakdownCard", "listitem", ".tremor-Legend-root li", "redesign-admin-overview"],
-    ]);
+  it("hold no overview component", () => {
+    // The overview ships with no accessibility exceptions (redesign-admin-overview, D9).
+    const overview = ["OverviewCard", "StatCard", "RankedList", "BreakdownCard", "ActivityList", "GettingStarted", "RetryButton"];
+    expect(STORY_EXCEPTIONS.filter((entry) => overview.includes(entry.component))).toEqual([]);
+  });
+});
+
+describe("the route exceptions for the overview", () => {
+  it("hold no `/` entry", () => {
+    expect(ROUTE_EXCEPTIONS.filter((entry) => entry.route === "/")).toEqual([]);
+    expect(ownerOf("/")).toBeNull();
   });
 });
 

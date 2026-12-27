@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Meta, StoryObj } from "@storybook/react";
 
 import { ErrorState } from "./ErrorState";
@@ -57,4 +58,22 @@ export const LongText: Story = {
     description:
       "The admin UI asked the pipeline for this page's data and got no answer in time. The pipeline might be restarting, overloaded, or unreachable from the admin UI's network. Retry fetches the data again without reloading the page; the service status page shows which services are answering right now.",
   },
+};
+
+const cardFrame = (Story: () => ReactNode) => (
+  <div className="h-32 w-72 rounded-xl border bg-card p-4 shadow">
+    <Story />
+  </div>
+);
+
+/** Inside an overview card: ingestion didn't answer. */
+export const CardIngestionUnreachable: Story = {
+  args: { variant: "card", title: "Couldn't load", description: "Ingestion didn't answer." },
+  decorators: [cardFrame],
+};
+
+/** Inside an overview card: the pipeline answered with an error. */
+export const CardPipelineError: Story = {
+  args: { variant: "card", title: "Couldn't load", description: "The pipeline answered with an error." },
+  decorators: [cardFrame],
 };

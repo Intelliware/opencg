@@ -6,7 +6,7 @@
 export const PAGES = {
   overview: {
     title: "Overview",
-    description: "Live snapshot of retrievals, catalogue, and the knowledge graph.",
+    description: "What's in your catalogue and how it's used.",
   },
   graph: {
     title: "Knowledge graph",
