@@ -414,19 +414,17 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 
 **Scope:** import Apache Ossie semantic-model YAML as confirmed concepts and relationships, with their source recorded. Re-importing is idempotent. Export can follow later.
 
-### add-domain-ontology
+### improve-ontology-kind-precision
 
-- **Status:** in-progress
+- **Status:** ready
 - **Size:** M
 - **Capabilities:** knowledge-graph, ingestion
-- **Depends on:** add-graph-entitlement
-- **Source:** owner review of the graph screens (2026-12-08); open-source ontology landscape review (2026-12-08)
-- **Owner:** `emphilip`
-- **Change:** [proposal](./openspec/changes/add-domain-ontology/proposal.md)
+- **Depends on:** add-domain-ontology
+- **Source:** add-domain-ontology tasks 12.3 and 12.7 (precision missed on 2026-12-10)
 
-**Problem:** the graph is a flat list of extracted names joined by generic relations. Concepts have no kind (system, product, control, policy and so on), so nobody can browse a domain's vocabulary. They can't be tied to the code, documents or services that implement or describe them. Apart from edge evidence, nobody can trace where a concept came from.
+**Problem:** induced concept kinds are often wrong. In a sample of 50 kind assignments from three Juniper Bay divisions, 32 were judged correct (64%) against a target of 40 (80%). Half the misses are kinds created during extraction with no definition, and kinds meant for one domain are applied outside it.
 
-**Scope:** concept kinds induced automatically from each newly ingested source, as candidates an owner confirms; kind-aware extraction that annotates by default and can be made strict; lineage records (shaped after W3C PROV-O) for every concept, kind, edge and link, back to the source document and revision; typed links from concepts to catalogue entities, code symbols and external services; the API, route actions and tests. No Turtle, admin UI or seed ontology: those are the three items below.
+**Scope:** give every kind created at extraction a definition, and include definitions in the kind subset each chunk is classified against; lower `kind_similarity` so near-duplicates such as `Process`, `Business Process` and `Procedure` fold together; and offer strict mode once kinds are confirmed. Re-run the original measurement on the same three divisions and have the owner mark a new 50-row sample; the target is 40 of 50. Seeding kinds from FIBO is `add-fibo-seed`'s job, not this item's.
 
 ### add-ontology-turtle-io
 
@@ -465,38 +463,6 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 **Problem:** pipeline stage 2 is skipped, so every query gets the same retrieval plan.
 
 **Scope:** classify intent through a provider adapter into a `RetrievalPlan` (sources, weights, graph depth), with skip rules, token accounting and the plan recorded in the audit row.
-
-### add-background-enrichment
-
-- **Status:** in-progress
-- **Size:** L
-- **Owner:** `emphilip`
-- **Capabilities:** new: background-enrichment, ingestion, catalog-store, knowledge-graph
-- **Depends on:** none
-- **Source:** add-foundation 8.3, 11.1–11.4, 11.6
-- **Change:** [proposal](./openspec/changes/add-background-enrichment/proposal.md)
-
-Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
-
-**Problem:** nothing happens after ingest: freshness is never updated and relationships are only extracted once.
-
-**Scope:** a worker runtime on Valkey, a change-driven worker on ingest events, a freshness sweep that drives `freshness_state`, and scheduled relationship inference over recently changed documents. Inference across the whole graph is `add-global-relationship-inference`.
-
-### add-usage-feedback
-
-- **Status:** in-progress
-- **Owner:** `emphilip`
-- **Size:** M
-- **Capabilities:** mcp-server, catalog-store, retrieval-pipeline, background-enrichment
-- **Depends on:** add-background-enrichment
-- **Source:** add-foundation 2.2 (usage signals), 4.6, 11.5
-- **Change:** [proposal](./openspec/changes/add-usage-feedback/proposal.md)
-
-Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
-
-**Problem:** the `submit_feedback` MCP tool is advertised but returns "not implemented", so the system can't learn from use.
-
-**Scope:** store feedback as usage signals, aggregate a usage score, and make it available to ranking. Document quality scores from `add-document-understanding` are one of the signals.
 
 ### add-fibo-seed
 
@@ -537,36 +503,6 @@ Status: approved for implementation under the owner's instruction to execute the
 **Problem:** the chart installs only from the repository, and no openCG image is published, so every operator builds and hosts their own images.
 
 **Scope:** on a release tag, build and push the five openCG images and the chart to a registry the owner chooses, with provenance and signatures, one version for chart and images, and the chart's default image registry set to it.
-
-### add-observability-negative-checks
-
-- **Status:** in-progress
-- **Owner:** emphilip
-- **Size:** S
-- **Capabilities:** observability, smoke-testing
-- **Depends on:** none
-- **Source:** add-observability-stack task 7.3
-- **Change:** [proposal](./openspec/changes/add-observability-negative-checks/proposal.md)
-
-**Problem:** the overlay smoke checks were never shown to fail on a broken config.
-
-**Scope:** scripted runs that break the config deliberately (Tempo exporter removed, ingestion `/metrics` unmounted) and confirm smoke goes red, then green.
-
-### add-durable-ingestion-runs
-
-- **Status:** in-progress
-- **Owner:** `emphilip`
-- **Size:** S
-- **Capabilities:** ingestion, admin-ui
-- **Depends on:** add-connector-framework
-- **Source:** `services/ingestion/src/opencg_ingestion/runs.py`; admin UI ingestion page
-- **Change:** [proposal](./openspec/changes/add-durable-ingestion-runs/proposal.md)
-
-Status: approved for implementation under the owner's instruction to execute the whole roadmap; the owner's final approval is the merge of this PR.
-
-**Problem:** ingestion run history is kept in memory and lost on restart.
-
-**Scope:** store runs in Postgres and show their history in `/ingestion`.
 
 ### add-tenant-administration
 

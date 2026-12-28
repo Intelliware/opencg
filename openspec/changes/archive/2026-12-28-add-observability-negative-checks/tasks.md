@@ -31,7 +31,15 @@
 ## 5. Live-stack verification and archive
 
 - [x] 5.1 `make up-obs`, then `make smoke-obs-negative`: every case `red as expected`, clean run green, collector and Prometheus back on the clean config afterwards (`docker compose ... config` shows no fault mount) (Done in CI rather than locally: the `observability-negative` job logged all three cases `red as expected`, `clean: green as expected`, then "Restoring clean observability config..." with the collector, Prometheus and the four services healthy, in CI run https://github.com/Intelliware/opencg/actions/runs/49665333838.)
-- [ ] 5.2 Interrupt a run mid-case and confirm the restore ran
+- [x] 5.2 Interrupt a run mid-case and confirm the restore ran (Done locally on 2026-12-28: with the `tempo-exporter-removed` case live, the collector mounting `otel-collector.no-tempo.yaml`, SIGINT to the run's process group printed "Restoring clean observability config..." and the script exited 8 s later; the collector was back on `otel-collector.tempo.yaml`, and the collector, Prometheus, pipeline, ingestion, mcp-server and admin-ui were healthy. A full uninterrupted `make smoke-obs-negative` on a fresh volume the same day logged all three cases `red as expected` and `clean: green as expected`.)
 - [x] 5.3 `make smoke` and `make e2e` still pass (Done: the `stack` job's `make smoke` and `make e2e` steps passed in CI run https://github.com/Intelliware/opencg/actions/runs/49665333838.)
 - [x] 5.4 Trigger the `observability-negative` job by `workflow_dispatch` once and record the run link in the PR (Done: `workflow_dispatch` CI run https://github.com/Intelliware/opencg/actions/runs/49665333838, `observability-negative` green.)
-- [ ] 5.5 Mark `add-observability-stack` task 7.3's follow-up as done in the PR description; `openspec archive add-observability-negative-checks` and delete its `ROADMAP.md` item in the same PR
+- [x] 5.5 Mark `add-observability-stack` task 7.3's follow-up as done in the PR description; `openspec archive add-observability-negative-checks` and delete its `ROADMAP.md` item in the same PR (Done: archived on 2026-12-28; the PR description marks the follow-up done.)
+
+## Disposition at archive (2026-12-28)
+
+| Task | Disposition |
+|---|---|
+| 5.1, 5.3, 5.4 Live-stack and CI checks | Done (CI run 49665333838; 5.1 again locally on a fresh volume on 2026-12-28) |
+| 5.2 Interrupt mid-case, restore runs | Done locally on 2026-12-28 |
+| 5.5 Close `add-observability-stack` 7.3 and archive | Done |
