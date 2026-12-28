@@ -267,7 +267,7 @@ The admin UI SHALL expose an entity browser at `/entities` and an entity detail 
 
 ### Requirement: Content ingestion control
 
-The admin UI SHALL expose `/ingestion`, listing connectors (name, supported, last run status and error) and the last 20 runs (start, finish, status, files, chunks, error). A "Run now" button in the page header MUST open a dialog with a git `repo_url` form that POSTs `/ingestion/git/run`. While a run is queued or running and the tab is visible, the page MUST update run status without a reload and announce when a run finishes.
+The admin UI SHALL expose `/ingestion`, listing connectors (name, supported, last run status and error) and the durable run history (see `Run history on the ingestion page`), each run with start, finish, status, files, chunks and error. A "Run now" button in the page header MUST open a dialog with a git `repo_url` form that POSTs `/ingestion/git/run`. While a run is queued or running and the tab is visible, the page MUST update run status without a reload and announce when a run finishes.
 
 #### Scenario: Trigger a git ingest from the UI
 
