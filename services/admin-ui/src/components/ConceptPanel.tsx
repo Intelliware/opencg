@@ -14,6 +14,7 @@ import { DescriptionEditor } from "@/components/DescriptionEditor";
 import { NeighbourRow } from "@/components/NeighbourRow";
 import { PolicyUnavailable } from "@/components/PolicyUnavailable";
 import { QualityBadge } from "@/components/QualityBadge";
+import { StateBadge } from "@/components/StateBadge";
 import { UnderstandingCard } from "@/components/UnderstandingCard";
 import { Button } from "@/components/ui/button";
 import {
@@ -161,20 +162,6 @@ async function rateDocument(
 }
 
 // --- view ------------------------------------------------------------------
-
-const STATE_BADGE: Record<string, string> = {
-  confirmed: "bg-success-subtle text-success-fg",
-  candidate: "bg-warning-subtle text-warning-fg",
-  tombstoned: "bg-danger-subtle text-danger-fg",
-};
-
-function StateBadge({ state }: { state: string }) {
-  return (
-    <span className={cn("inline-flex rounded-md px-2 py-0.5 text-xs font-medium", STATE_BADGE[state] ?? "bg-muted")}>
-      {state}
-    </span>
-  );
-}
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -491,6 +478,7 @@ export function ConceptPanelView({
               <>
                 <SheetTitle className="sr-only">Loading concept</SheetTitle>
                 <Skeleton className="h-6 w-3/4" />
+                <Skeleton className="mt-1 h-5 w-24" />
               </>
             ) : concept ? (
               <>

@@ -43,8 +43,10 @@ class FakeGraphStore:
         title: str | None = None,
         parent: str | None = None,
         heading_path: str | None = None,
+        chunk_index: int | None = None,
     ) -> None:
         self.entities[entity_id] = {
+            "chunk_index": chunk_index,
             "content_hash": content_hash,
             "classification": classification,
             "source": "git",
@@ -223,13 +225,42 @@ class FakeGraphStore:
             )
         return data
 
-    async def list_edges(self, *, tenant, state, relationship_type, scan_limit):
+    async def list_edges(
+        self,
+        *,
+        tenant,
+        state,
+        relationship_type,
+        scan_limit,
+        document_id=None,
+        newest_first=False,
+    ):
+        self.calls.append(
+            (
+                "list_edges",
+                {
+                    "relationship_type": relationship_type,
+                    "document_id": document_id,
+                    "newest_first": newest_first,
+                },
+            )
+        )
+
+        def in_document(edge_id: str) -> bool:
+            return any(
+                row["edge_id"] == edge_id
+                and document_id in (row["entity_id"], self.entities[row["entity_id"]]["parent"])
+                for row in self.evidence
+            )
+
+        order = (lambda e: e["created_at"]) if newest_first else (lambda e: e["confidence"])
         rows = [
             dict(e)
-            for e in sorted(self.edges.values(), key=lambda e: e["confidence"], reverse=True)
+            for e in sorted(self.edges.values(), key=order, reverse=True)
             if e["state"] != "tombstoned"
             and (state is None or e["state"] == state)
             and (relationship_type is None or e["type"] == relationship_type)
+            and (document_id is None or in_document(e["edge_id"]))
         ]
         return rows[:scan_limit]
 
@@ -324,6 +355,7 @@ class FakeGraphStore:
             "entity_title": entity["title"],
             "entity_parent_id": entity["parent"],
             "heading_path": entity["heading_path"],
+            "chunk_index": entity["chunk_index"],
             "parent_title": parent["title"] if parent else None,
             "parent_classification": parent["classification"] if parent else None,
         }

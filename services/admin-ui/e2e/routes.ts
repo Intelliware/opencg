@@ -11,6 +11,7 @@ export { THEMES, type Theme } from "./settle";
 export interface DetailIds {
   entityId: string;
   auditId: number;
+  conceptId: string;
 }
 
 export interface GateRoute {
@@ -18,13 +19,14 @@ export interface GateRoute {
   path: (ids: DetailIds) => string;
 }
 
-/** One of the run's entities and an audit record of the run's own, for the two detail routes. */
+/** One of the run's entities, an audit record and a concept of the run's own, for the detail routes. */
 export async function detailIds(pipeline: Pipeline, run: Run, purpose: string): Promise<DetailIds> {
   const entityId = (await pipeline.runEntities(run.prefix))[0].entity_id;
   const correlationId = `${run.id}-${purpose}`;
   await pipeline.retrieve(correlationId, "amber-context protocol");
   const audit = await pipeline.auditFor(correlationId);
-  return { entityId, auditId: audit.id };
+  const { catalogue } = await pipeline.runConcepts(run.id);
+  return { entityId, auditId: audit.id, conceptId: catalogue.concept_id };
 }
 
 const fixed = (path: string): GateRoute => ({ key: path, path: () => path });
@@ -37,7 +39,9 @@ export const GATE_ROUTES: readonly GateRoute[] = [
   fixed("/"),
   fixed("/graph"),
   fixed("/graph?tab=concepts"),
+  { key: "/graph?tab=concepts&concept=[id]", path: ({ conceptId }) => `/graph?tab=concepts&concept=${conceptId}` },
   fixed("/graph?tab=candidates"),
+  fixed("/graph?tab=candidates&page=2"),
   fixed("/graph?tab=vocabulary"),
   fixed("/vectors"),
   { key: "/vectors?q=[fixture query]", path: () => `/vectors?q=${encodeURIComponent(VECTOR_FIXTURE_QUERY)}` },
@@ -55,6 +59,7 @@ export const GATE_ROUTES: readonly GateRoute[] = [
 
 export const DESKTOP = { width: 1440, height: 900 };
 export const PHONE = { width: 360, height: 740 };
+export const PHONE_390 = { width: 390, height: 844 };
 
 export interface ThemedPage {
   page: Page;

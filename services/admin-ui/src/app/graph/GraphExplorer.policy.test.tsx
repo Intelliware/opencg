@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("react-force-graph-2d", () => ({
@@ -51,7 +51,7 @@ describe("GraphExplorer", () => {
     );
     render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} communityOf={null} onCommunityChange={() => {}} />);
 
-    expect(await screen.findByText("Payments API")).toBeInTheDocument();
+    expect(within(await screen.findByTestId("force-graph")).getByText("Payments API")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -76,8 +76,9 @@ describe("GraphExplorer", () => {
     );
     render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} communityOf={null} onCommunityChange={() => {}} />);
 
-    expect(await screen.findByRole("button", { name: /Payments/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Identity/ })).toBeInTheDocument();
+    const legend = await screen.findByRole("list", { name: "Communities in view" });
+    expect(within(legend).getByRole("button", { name: /Payments/ })).toBeInTheDocument();
+    expect(within(legend).getByRole("button", { name: /Identity/ })).toBeInTheDocument();
   });
 
   it("renders a shared ?community= link from the community route, not a traversal", async () => {
@@ -99,7 +100,7 @@ describe("GraphExplorer", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<GraphExplorer initialFocus="c1" initialDepth={2} initialCandidates={false} communityOf="c1" onCommunityChange={() => {}} />);
 
-    expect(await screen.findByText("Payments API")).toBeInTheDocument();
+    expect(within(await screen.findByTestId("force-graph")).getByText("Payments API")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /Payments\s*1/ })).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/traverse"))).toBe(false);
   });

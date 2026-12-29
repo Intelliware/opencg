@@ -78,7 +78,7 @@ export function ConceptSearch({
         className={inputClassName}
       />
       {open ? (
-        <ul className="absolute z-10 mt-1 max-h-64 w-64 overflow-auto rounded-md border bg-popover text-sm shadow-md">
+        <ul aria-label="Matching concepts" className="absolute z-10 mt-1 max-h-64 w-64 overflow-auto rounded-md border bg-popover text-sm shadow-md">
           {results.length ? (
             results.map((concept) => (
               <li key={concept.concept_id}>

@@ -172,6 +172,24 @@ test.describe("with reduced motion", () => {
       expect(await motions(page), `motion while ${surface.name} closed`).toEqual([]);
     });
   }
+
+  test("the concept panel opens and closes with nothing animating", async ({ page, pipeline, run }) => {
+    const { catalogue } = await pipeline.runConcepts(run.id);
+    await page.addInitScript(recordMotion);
+    await page.goto(`/graph?tab=concepts&search=${encodeURIComponent(run.id)}`);
+    await page.waitForLoadState("networkidle");
+    await motions(page);
+
+    await page.locator(`main a[href$="concept=${catalogue.concept_id}"]`).click();
+    const panel = page.getByRole("dialog", { name: catalogue.name });
+    await expect(panel).toBeVisible();
+    expect(await running(page), "animations running as the concept panel opens").toEqual([]);
+    expect(await motions(page), "motion while the concept panel opened").toEqual([]);
+
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    expect(await motions(page), "motion while the concept panel closed").toEqual([]);
+  });
 });
 
 test.describe("with motion allowed", () => {

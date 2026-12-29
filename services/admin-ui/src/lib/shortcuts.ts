@@ -7,7 +7,7 @@ export interface Shortcut {
   /** In `Kbd`'s notation: a space between the steps of a sequence, `+` within a chord. */
   keys: string;
   description: string;
-  group: "Navigation" | "General";
+  group: "Navigation" | "General" | "Candidate review";
   /**
    * Made of character keys alone. These never fire while a field has focus,
    * and the shortcuts dialog can turn them off (WCAG 2.2, 2.1.4).
@@ -45,19 +45,69 @@ export const SHORTCUTS: Shortcut[] = [
     group: "General",
     singleKey: false,
   },
+  { id: "candidate-next", keys: "j", description: "Next candidate", group: "Candidate review", singleKey: true },
+  { id: "candidate-previous", keys: "k", description: "Previous candidate", group: "Candidate review", singleKey: true },
+  { id: "candidate-promote", keys: "p", description: "Promote the current candidate", group: "Candidate review", singleKey: true },
+  {
+    id: "candidate-reject",
+    keys: "r",
+    description: "Reject the current candidate",
+    group: "Candidate review",
+    singleKey: true,
+  },
+  {
+    id: "candidate-select",
+    keys: "x",
+    description: "Select or clear the current candidate",
+    group: "Candidate review",
+    singleKey: true,
+  },
+  {
+    id: "candidate-select-range",
+    keys: "shift+x",
+    description: "Select from the last selected candidate to the current one",
+    group: "Candidate review",
+    singleKey: true,
+  },
 ];
+
+/** The event the Candidates tab's `[data-candidate-review]` container listens for. */
+export const CANDIDATE_REVIEW_EVENT = "opencg:candidate-review";
+
+/**
+ * Hand a candidate-review key to the Candidates tab. Without one on the page
+ * it returns false, so the key keeps its usual meaning.
+ */
+export function sendCandidateCommand(command: CandidateCommand): boolean {
+  const review = document.querySelector("[data-candidate-review]");
+  if (!review) return false;
+  review.dispatchEvent(new CustomEvent<CandidateCommand>(CANDIDATE_REVIEW_EVENT, { detail: command }));
+  return true;
+}
 
 export const shortcutKeys = (id: string): string | undefined => SHORTCUTS.find((s) => s.id === id)?.keys;
 
 /** How long the second key of a `G` sequence may wait for the first. */
 export const SEQUENCE_WINDOW_MS = 1000;
 
+export type CandidateCommand = "next" | "previous" | "promote" | "reject" | "select" | "select-range";
+
 export type ShortcutAction =
   | { kind: "palette" }
   | { kind: "go"; href: string }
   | { kind: "page-search" }
   | { kind: "sidebar" }
-  | { kind: "shortcuts" };
+  | { kind: "shortcuts" }
+  | { kind: "candidate"; command: CandidateCommand };
+
+/** Single keys the Candidates tab handles; they mean nothing elsewhere. */
+const CANDIDATE_KEYS: Record<string, CandidateCommand> = {
+  j: "next",
+  k: "previous",
+  p: "promote",
+  r: "reject",
+  x: "select",
+};
 
 export interface KeyInput {
   key: string;
@@ -86,6 +136,7 @@ const CHARACTER_OWNERS = [
   '[role="listbox"]',
   '[role="combobox"]',
   '[role="dialog"]',
+  '[role="alertdialog"]',
 ].join(", ");
 
 /** Cmd+K or Ctrl+K. Shift is left out: Ctrl+Shift+K is Firefox's console. */
@@ -139,6 +190,12 @@ export function createShortcutReader() {
     if (sequence) {
       const target = GO_TARGETS.find((item) => item.goKey === key);
       if (target) return { kind: "go", href: target.href };
+    }
+
+    const candidate = CANDIDATE_KEYS[key];
+    if (candidate) {
+      if (!event.shiftKey) return { kind: "candidate", command: candidate };
+      return candidate === "select" ? { kind: "candidate", command: "select-range" } : null;
     }
 
     switch (key) {

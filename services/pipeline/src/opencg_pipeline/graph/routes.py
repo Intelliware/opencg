@@ -197,27 +197,170 @@ async def get_concept(request: Request, concept_id: str) -> ConceptDetail:
     return ConceptDetail.model_validate(projected)
 
 
+_EDGE_SORTS = {"document", "confidence", "newest", "type"}
+_EDGE_INCLUDES = {"facets"}
+
+
+def _document_key(position: dict[str, Any]) -> tuple:
+    """A document's place in the list: by title (untitled last), then id."""
+    title = position.get("document_title")
+    return (title is None, (title or "").casefold(), str(position["document_id"]))
+
+
+def _position_key(position: dict[str, Any]) -> tuple:
+    chunk = position.get("chunk_index")
+    return (*_document_key(position), chunk is None, chunk or 0)
+
+
+def _first_document(positions: list[dict[str, Any]]) -> dict[str, Any]:
+    """The evidence an edge is grouped under: first document by title, then chunk position.
+
+    A visible edge always has entitled evidence, so `positions` is never empty.
+    """
+    return min(positions, key=_position_key)
+
+
+def _list_item(view: GraphView, row: dict[str, Any]) -> dict[str, Any] | None:
+    """An edge as the caller sees it, named and described, with its evidence."""
+    edge = view.project_edge(row)
+    if edge is None:
+        return None
+    ends = {
+        side: view.project_concept({"concept_id": row[f"{side}_concept_id"]})
+        for side in ("from", "to")
+    }
+    for side, concept in ends.items():
+        # An edge is visible only when both ends are, so both project.
+        assert concept is not None
+        edge[f"{side}_concept_name"] = concept["name"]
+        edge[f"{side}_concept_description"] = concept.get("description")
+    edge["evidence"] = view.edge_evidence(row)
+    return edge
+
+
+def _edge_facets(
+    items: list[tuple[dict[str, Any], list[dict[str, Any]]]],
+    *,
+    relationship_type: str | None,
+    document_id: str | None,
+    extractor_version: str | None,
+) -> dict[str, Any]:
+    """Counts over the visible window. Each facet applies the other filters, not its own,
+    so a filter's list keeps its other values; `grouped` and the confidence range apply all."""
+
+    def keep(item, positions, *, skip: str) -> bool:
+        return (
+            (skip == "type" or relationship_type is None or item["type"] == relationship_type)
+            and (
+                skip == "extractor"
+                or extractor_version is None
+                or item.get("extractor_version") == extractor_version
+            )
+            and (
+                skip == "document"
+                or document_id is None
+                or any(p["document_id"] == document_id for p in positions)
+            )
+        )
+
+    types: dict[str, int] = {}
+    extractors: dict[str, int] = {}
+    documents: dict[str, dict[str, Any]] = {}
+    keys: dict[str, tuple] = {}
+    confidences: list[float] = []
+
+    def document(position: dict[str, Any]) -> dict[str, Any]:
+        doc_id = position["document_id"]
+        keys.setdefault(doc_id, _document_key(position))
+        return documents.setdefault(
+            doc_id,
+            {"value": doc_id, "title": position.get("document_title"), "count": 0, "grouped": 0},
+        )
+
+    for item, positions in items:
+        if keep(item, positions, skip="type"):
+            types[item["type"]] = types.get(item["type"], 0) + 1
+        if keep(item, positions, skip="extractor") and item.get("extractor_version"):
+            version = item["extractor_version"]
+            extractors[version] = extractors.get(version, 0) + 1
+        if keep(item, positions, skip="document"):
+            for position in {p["document_id"]: p for p in positions}.values():
+                document(position)["count"] += 1
+        if keep(item, positions, skip=""):
+            document(_first_document(positions))["grouped"] += 1
+            confidences.append(float(item["confidence"]))
+    return {
+        "types": [{"value": k, "count": v} for k, v in sorted(types.items())],
+        "documents": sorted(documents.values(), key=lambda d: keys[d["value"]]),
+        "extractors": [{"value": k, "count": v} for k, v in sorted(extractors.items())],
+        "confidence_min": min(confidences) if confidences else None,
+        "confidence_max": max(confidences) if confidences else None,
+    }
+
+
 @router.get("/edges")
 async def list_edges(
     request: Request,
     state: str | None = None,
     type: str | None = None,
+    document_id: str | None = None,
+    extractor_version: str | None = None,
+    sort: str | None = None,
+    include: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> dict:
     if state is not None and state not in _VALID_STATES:
         raise HTTPException(status_code=400, detail="invalid edge state")
+    if sort is not None and sort not in _EDGE_SORTS:
+        raise HTTPException(status_code=400, detail="invalid edge sort")
+    includes = set(_csv(include))
+    if not includes <= _EDGE_INCLUDES:
+        raise HTTPException(status_code=400, detail="invalid include")
+    with_facets = "facets" in includes
+    # Facets count the other values of each filter, so the window isn't narrowed by them.
     rows = await request.app.state.graph.list_edges(
         tenant=security.tenant_of(request),
         state=state,
-        relationship_type=type,
+        relationship_type=None if with_facets else type,
+        document_id=None if with_facets else document_id,
+        newest_first=sort == "newest",
         scan_limit=_scan_limit(request),
     )
     view = await entitle_graph(request, tool="graph.edges", edges=rows)
-    visible = [edge for edge in (view.project_edge(row) for row in rows) if edge is not None]
+    window: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+    for row in rows:
+        item = _list_item(view, row)
+        if item is not None:
+            window.append((item, view.evidence_positions(row)))
+    matching = [
+        (item, positions)
+        for item, positions in window
+        if (type is None or item["type"] == type)
+        and (extractor_version is None or item.get("extractor_version") == extractor_version)
+        and (document_id is None or any(p["document_id"] == document_id for p in positions))
+    ]
     # Order by what the caller sees, not by confidence from withheld evidence.
-    visible.sort(key=lambda e: e["confidence"], reverse=True)
-    return _page(visible, limit, offset)
+    if sort == "document":
+        matching.sort(
+            key=lambda pair: (
+                *_position_key(_first_document(pair[1])),
+                -pair[0]["confidence"],
+            )
+        )
+    elif sort == "type":
+        matching.sort(key=lambda pair: (pair[0]["type"], -pair[0]["confidence"]))
+    elif sort != "newest":
+        matching.sort(key=lambda pair: pair[0]["confidence"], reverse=True)
+    body = _page([item for item, _ in matching], limit, offset)
+    if with_facets:
+        body["facets"] = _edge_facets(
+            window,
+            relationship_type=type,
+            document_id=document_id,
+            extractor_version=extractor_version,
+        )
+    return body
 
 
 @router.get("/traverse", response_model=TraverseResponse)

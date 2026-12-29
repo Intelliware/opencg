@@ -9,9 +9,11 @@ import { checkPage, describeFinding, type Listed, type Scope } from "./axe";
 import { expect, test } from "./fixtures";
 import {
   consoleFailures,
+  DESKTOP,
   detailIds,
   GATE_ROUTES,
   PHONE,
+  PHONE_390,
   settle,
   themedPage,
   THEMES,
@@ -84,6 +86,32 @@ test.describe("axe on every route", () => {
         { entries, scope: PAGE_BODY },
       );
     });
+  }
+});
+
+test.describe("axe with the concept panel open", () => {
+  const TABS = [
+    { tab: "map", path: (id: string) => `/graph?tab=map&focus=${id}&concept=${id}` },
+    { tab: "concepts", path: (id: string) => `/graph?tab=concepts&concept=${id}` },
+    { tab: "candidates", path: (id: string) => `/graph?tab=candidates&concept=${id}` },
+  ];
+
+  for (const { tab, path } of TABS) {
+    for (const viewport of [DESKTOP, PHONE_390]) {
+      test(`on the ${tab} tab at ${viewport.width} px, light and dark`, async ({ context, pipeline, run }) => {
+        const { catalogue } = await pipeline.runConcepts(run.id);
+        await checkBothThemes(
+          context,
+          `the concept panel on the ${tab} tab at ${viewport.width} px`,
+          async (page, theme) => {
+            await page.goto(path(catalogue.concept_id));
+            await expect(page.getByRole("dialog", { name: catalogue.name })).toBeVisible();
+            await settle(page, theme);
+          },
+          { viewport },
+        );
+      });
+    }
   }
 });
 

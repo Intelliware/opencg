@@ -8,6 +8,7 @@ Every `/graph` route that returns a concept or an edge goes through this module
     view.project_concept(row)  # projected copy, or None when hidden
     view.project_edge(row)     # projected copy with evidence_entity_ids, or None
     view.concept_sources(id) / view.edge_evidence(row)  # entitled source/evidence refs
+    view.evidence_positions(row)  # each entitled evidence row's document and chunk position
     view.concept_visible(id) / view.edge_visible(row)
     view.concept_exists(id)    # known to the store, visible or not
     view.revision              # the entitlement decision's policy revision
@@ -313,6 +314,13 @@ class GraphView:
                 },
             )
         return list(refs.values())
+
+    def evidence_positions(self, edge: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """Where the edge's entitled current evidence sits: document and chunk position."""
+        return [
+            {**_entity_ref(row), "chunk_index": row.get("chunk_index")}
+            for row in self._evidence.get(str(edge["edge_id"]), [])
+        ]
 
     # --- add-domain-ontology -------------------------------------------------
 

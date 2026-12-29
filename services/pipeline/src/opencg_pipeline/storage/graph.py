@@ -204,8 +204,16 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
         state: str | None,
         relationship_type: str | None,
         scan_limit: int,
+        document_id: str | None = None,
+        newest_first: bool = False,
     ) -> list[dict[str, Any]]:
-        """Up to `scan_limit` matching edges in list order, before entitlement."""
+        """Up to `scan_limit` matching edges in list order, before entitlement.
+
+        `document_id` keeps edges with any evidence in that document (a chunk
+        of it, or the document itself); the route re-checks it against the
+        caller's entitled evidence. The window is the most confident edges, or
+        the newest with `newest_first`.
+        """
         clauses = ["e.tenant = $1", "e.state <> 'tombstoned'"]
         params: list[Any] = [tenant]
         if state:
@@ -214,7 +222,23 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
         if relationship_type:
             params.append(relationship_type)
             clauses.append(f"e.type = ${len(params)}")
+        if document_id is not None:
+            if not _is_uuid(document_id):
+                return []
+            params.append(document_id)
+            n = len(params)
+            clauses.append(
+                "EXISTS (SELECT 1 FROM opencg.relationship_evidence ev "
+                "JOIN opencg.entity en ON en.entity_id = ev.entity_id AND en.tenant = e.tenant "
+                f"WHERE ev.edge_id = e.edge_id "
+                f"AND (en.entity_id = ${n}::uuid OR en.parent_entity_id = ${n}::uuid))"
+            )
         where = " AND ".join(clauses)
+        order = (
+            "e.created_at DESC, e.edge_id"
+            if newest_first
+            else "e.confidence DESC, e.created_at DESC, e.edge_id"
+        )
         async with self._require_pool().acquire() as conn:
             rows = await conn.fetch(
                 f"""
@@ -224,7 +248,7 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
                        e.created_at, e.updated_at, e.tombstoned_at
                 FROM opencg.relationship_edge e
                 WHERE {where}
-                ORDER BY e.confidence DESC, e.created_at DESC, e.edge_id
+                ORDER BY {order}
                 LIMIT ${len(params) + 1}
                 """,
                 *params,
@@ -355,7 +379,7 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
         and evidence row carries its binding and its entity's current
         `content_hash`, `classification`, `source` and `source_uri`, plus the
         entity's title and its parent document's id, title and classification
-        (evidence rows also the span and the chunk's heading path). With `conn`,
+        (evidence rows also the span and the chunk's heading path and position). With `conn`,
         the queries run on that connection (a caller's snapshot,
         add-document-links D7); otherwise on one from the pool.
         """
@@ -423,6 +447,8 @@ class GraphStore(OntologyStoreMixin, OssieStoreMixin, CommunityStoreMixin):
                            e.content_hash, e.classification, e.source, e.source_uri,
                            e.title AS entity_title, e.parent_entity_id::text AS entity_parent_id,
                            e.metadata->>'heading_path' AS heading_path,
+                           CASE WHEN e.metadata->>'chunk_index' ~ '^[0-9]+$'
+                                THEN (e.metadata->>'chunk_index')::int END AS chunk_index,
                            p.title AS parent_title, p.classification AS parent_classification
                     FROM opencg.relationship_evidence ev
                     JOIN opencg.relationship_edge ed

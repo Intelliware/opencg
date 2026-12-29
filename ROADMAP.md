@@ -206,7 +206,7 @@ The tombstone confirmation and the shared write helper come from `surface-admin-
 - **Change:** [proposal](./openspec/changes/redesign-admin-graph-and-vectors/proposal.md)
 - **Size:** M
 - **Capabilities:** admin-ui, knowledge-graph, vector-index
-- **Depends on:** redesign-admin-ui, add-graph-entitlement
+- **Depends on:** redesign-admin-ui, add-graph-entitlement, surface-admin-write-errors
 - **Source:** redesign-admin-ui (2026-12-02); admin UI usability audit (2026-12-10)
 - **Owner:** `emphilip`
 
