@@ -25,6 +25,6 @@
 
 ## 5. Verify and ship
 
-- [ ] 5.1 `make ci-static` passes; this pull request passes its own check
-- [ ] 5.2 `openspec validate add-admin-ui-guide --strict`; pull request with green checks and one approving review
-- [ ] 5.3 `openspec archive add-admin-ui-guide` and delete its `ROADMAP.md` item in the same pull request
+- [x] 5.1 `make ci-static` passes; this pull request passes its own check
+- [x] 5.2 `openspec validate add-admin-ui-guide --strict`; pull request with green checks and one approving review
+- [x] 5.3 `openspec archive add-admin-ui-guide` and delete its `ROADMAP.md` item in the same pull request
