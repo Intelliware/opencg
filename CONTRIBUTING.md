@@ -126,6 +126,10 @@ The agent guide ([`AGENTS.md`](./AGENTS.md)) holds the full list. The ones revie
 
 `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/opencg.mdc` and `.github/copilot-instructions.md` must keep identical bodies; `make check-agent-guides` enforces it.
 
+## Changing the admin UI
+
+A pull request that changes what an admin UI page shows or does updates `docs/ADMIN_UI.md` and reruns `make screenshots`; for a change with nothing visible, add the commit trailer `UI-guide: unchanged (<reason>)`. `make check-ui-guide` runs the same check as CI, and `make screenshots` needs a seeded demo stack (`make demo-up && make demo-seed`).
+
 ## Writing documentation
 
 The README is for someone deciding whether to use openCG and trying it for the first time; reference material belongs in `docs/`. Follow [`docs/STYLE.md`](./docs/STYLE.md), and run `make check-docs` before you commit documentation changes.

@@ -30,6 +30,105 @@ On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow ra
 
 Help and status isn't in the sidebar. Reach it from the user menu, the palette, the `G` then `H` shortcut, or the "Check service status" link on an error page.
 
+## Page by page
+
+This section walks through each page with a screenshot, so you can see what to expect before you sign in. The screenshots use the synthetic Juniper Bay Financial Group corpus, a fictional bank that ships with the demo, so every name and figure is made up. The counts and times on your screen will differ. Where a page behaves differently for admins and readers, the section says so.
+
+Two roles matter. A reader can search and browse what their access rules allow. An admin can also change things, such as editing a description or starting an ingestion run.
+
+### Overview
+
+![The Overview page: four summary tiles, a chart of audited retrievals per day and a list of the top sources.](images/admin-ui/overview.png)
+
+Overview is the page you land on. It answers "is anything happening, and is the catalogue healthy?" in one glance.
+
+- **Summary tiles:** recent queries, entities, candidate edges (relationships the graph proposed and nobody has reviewed yet) and connectors.
+- **Query activity:** a chart of audited retrievals per day.
+- **Top sources by entities:** which sources hold the most content. If the count can't be loaded, the card says so.
+
+Everyone who can sign in sees the same page.
+
+### Queries
+
+![The Queries page: a table of recent audited retrievals showing time, principal, tool, query text, cost, latency and status.](images/admin-ui/queries.png)
+
+Queries is the audit log of retrievals. Every time an AI tool or an agent asks openCG for context, a row appears with the time, who asked (the principal), which tool, the question, the estimated cost, the latency and whether it succeeded. Use it to check who is asking what, and what it costs.
+
+Click a row to open its audit record.
+
+![An audit record: who asked, the question, token usage, estimated cost by provider and the fragments in the final context.](images/admin-ui/query-detail.png)
+
+The record shows the principal and the roles it held, the tool, the latency, a hash of the final context, the tokens used and the estimated cost by provider. It also shows how many candidates retrieval considered and which fragments made it into the final answer. Audit rows are append-only: nothing on this page edits or deletes them.
+
+### Vectors
+
+![The Vectors page: a search box, a table of token cost and a ranked list of matching fragments with scores and sources.](images/admin-ui/vectors.png)
+
+Vectors searches the catalogue by meaning, not by exact words. Type a phrase, choose how many hits you want and press **Search**. Each hit shows its rank, title, source, address, a snippet and a similarity score. The page also shows which embedding model ran the search, and what it cost in tokens.
+
+Use it to check whether a question can find the right documents. **Show neighbours** lists the fragments closest to a hit. Press `/` to jump to the search box.
+
+Readers and admins can both run a search.
+
+### Entities
+
+![The Entities page: filters for source, classification and freshness above a table of entities.](images/admin-ui/entities.png)
+
+Entities is the catalogue itself: every document, and every chunk cut from a document. Filter by source, classification or freshness, sort the list, and press **Apply**. The header says how many entities match. Click a title to open it.
+
+![An entity page as an admin sees it: description with an Edit button, metadata, lineage and the document body.](images/admin-ui/entity-detail.png)
+
+An entity page holds the document's description and understanding, its metadata (source, address, classification, freshness and timestamps), its lineage and its body. Lineage links a document to the chunks cut from it, or a chunk back to its parent. Admins can edit the description and tombstone the entity; tombstoning asks you to confirm.
+
+![The same entity page as a reader sees it, without the Edit button.](images/admin-ui/entity-detail-reader.png)
+
+A reader sees the same page without the **Edit** button and the admin actions. Documents a reader's access rules hide don't appear in the list at all.
+
+### Graph
+
+![The Graph page: a map of concepts and relationships, with depth controls and a concept search.](images/admin-ui/graph.png)
+
+Graph shows the knowledge graph openCG extracted from your documents: concepts as nodes and relationships as lines. Four tabs split the work:
+
+- **Map:** an interactive map. Set the depth (how many hops from the focus), turn candidate relationships on or off, or search for a concept.
+- **Concepts:** a searchable list of concepts.
+- **Candidate review:** relationships the extractor proposed, waiting for a decision.
+- **Vocabulary:** the relationship types the graph uses.
+
+Click a concept to open its [concept panel](#the-concept-panel). Reviewing candidates and editing the vocabulary are admin actions; readers can explore the map and the concepts.
+
+### Ingestion
+
+![The Ingestion page: connector cards, a Run now form for a git repository and an empty run history.](images/admin-ui/ingestion.png)
+
+Ingestion is where content comes in. The connector cards show which connectors this deployment supports, such as git, a custom API and the web, and which are not yet available. **Run now** takes a git repository address and starts an ingestion run. Run history lists past runs, which you can filter by source and status.
+
+Starting a run is an admin action. [`OPERATIONS.md`](./OPERATIONS.md) covers ingestion in depth.
+
+### Chat
+
+![The Chat page: example questions, a question box and a panel for inspecting an answer.](images/admin-ui/chat.png)
+
+Chat answers a question in plain language and shows its working. Pick an example or type your own, press **Ask**, then open the inspector to see the tools the model called, the context it read and where each citation came from. It sees only what your account may read. [Asking a question in Chat](#asking-a-question-in-chat) explains the inspector tab by tab.
+
+### Agent
+
+![The Agent page: a simulation banner, a goal box, an optional input and a list of downstream agents.](images/admin-ui/agent.png)
+
+Agent simulates an orchestrator: you give it a goal, and it looks for context in openCG and turns what it finds into a plan of work for other agents. The lookups are real, and the actions are simulated and never run. Use it to judge whether openCG gives an orchestrator the right context. [Running an agent](#running-an-agent) covers the form and the inspector.
+
+### Connect
+
+![The Connect page: this deployment's MCP endpoint and a tab for each AI tool.](images/admin-ui/connect.png)
+
+Connect shows the MCP endpoint and a ready-made configuration for each AI tool, with one-click installs where the tool supports them. [Connecting an AI tool](#connecting-an-ai-tool) has the details.
+
+### Help and status
+
+![The Help and status page: service status, the MCP endpoint and the keyboard shortcuts.](images/admin-ui/help.png)
+
+Help and status checks that the services are answering and shows the MCP endpoint and the shortcuts. It works without internet access. [The help page](#the-help-page) describes it.
+
 ## The concept panel
 
 A concept is a term the knowledge graph extracted from your documents, such as a product, a team or a policy. Clicking a concept on the Graph page opens its details in a panel on the right, over the page you were on, so you keep your place in the list or map. Concepts open the panel from a node on the map, the map's search, and a row on the Concepts tab.
