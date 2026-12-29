@@ -29,6 +29,9 @@ export async function detailIds(pipeline: Pipeline, run: Run, purpose: string): 
 
 const fixed = (path: string): GateRoute => ({ key: path, path: () => path });
 
+/** A phrase every fixture copy's README holds, so the vector page has results to check. */
+export const VECTOR_FIXTURE_QUERY = "amber-context protocol";
+
 /** All nine routes, each graph tab, `/help`, and the connect page's longest snippets. */
 export const GATE_ROUTES: readonly GateRoute[] = [
   fixed("/"),
@@ -37,6 +40,7 @@ export const GATE_ROUTES: readonly GateRoute[] = [
   fixed("/graph?tab=candidates"),
   fixed("/graph?tab=vocabulary"),
   fixed("/vectors"),
+  { key: "/vectors?q=[fixture query]", path: () => `/vectors?q=${encodeURIComponent(VECTOR_FIXTURE_QUERY)}` },
   fixed("/entities"),
   { key: "/entities/[id]", path: ({ entityId }) => `/entities/${entityId}` },
   fixed("/queries"),

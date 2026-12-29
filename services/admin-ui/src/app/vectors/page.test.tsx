@@ -42,7 +42,7 @@ const result: VectorSearchResult = {
   cost_usd: 0,
 };
 
-async function renderPage(searchParams: { q?: string | string[] }) {
+async function renderPage(searchParams: { q?: string | string[]; k?: string | string[] }) {
   return renderToString(await VectorsPage({ searchParams: Promise.resolve(searchParams) }));
 }
 
@@ -68,7 +68,7 @@ describe("the vector page with a hand-off", () => {
     vectorSearch.mockResolvedValue(result);
     const html = await renderPage({ q: "fee schedule" });
     expect(vectorSearch).toHaveBeenCalledOnce();
-    expect(vectorSearch).toHaveBeenCalledWith({ query: "fee schedule", top_k: 20 });
+    expect(vectorSearch).toHaveBeenCalledWith({ query: "fee schedule", top_k: 10 });
     expect(html).toContain("Fee schedule for card accounts");
     expect(html).toContain('value="fee schedule"');
   });
@@ -76,8 +76,8 @@ describe("the vector page with a hand-off", () => {
   it("searches for nothing without q", async () => {
     const html = await renderPage({});
     expect(vectorSearch).not.toHaveBeenCalled();
-    // The result summary line renders only with a response.
-    expect(html).not.toContain("tokens_in:");
+    // The usage line renders only with a response.
+    expect(html).not.toContain("Query tokens");
   });
 
   it("ignores a q that is only spaces", async () => {
@@ -118,9 +118,41 @@ describe("the vector page with a hand-off", () => {
       expect(vectorSearch).not.toHaveBeenCalled();
       expect(html).toContain('value="fees"');
       expect(html).toContain("Press Search to run it.");
-      expect(html).not.toContain("tokens_in:");
+      expect(html).not.toContain("Query tokens");
     },
   );
+
+  it.each([
+    [undefined, 10],
+    ["20", 20],
+    ["1", 1],
+    ["100", 100],
+    ["0", 1],
+    ["-5", 1],
+    ["500", 100],
+    ["7.9", 7],
+    ["many", 10],
+    [["30", "40"], 30],
+  ])("runs the search with k=%j as top_k %d", async (k, topK) => {
+    vectorSearch.mockResolvedValue(result);
+    await renderPage({ q: "fees", k });
+    expect(vectorSearch).toHaveBeenCalledWith({ query: "fees", top_k: topK });
+  });
+
+  it("fills the form's result count from k", async () => {
+    vectorSearch.mockResolvedValue(result);
+    expect(await renderPage({ q: "fees", k: "500" })).toMatch(/name="top_k"[^>]*value="100"/);
+  });
+
+  it("shows the results grouped by document, in plain labels, with More like this keeping k", async () => {
+    vectorSearch.mockResolvedValue(result);
+    const html = await renderPage({ q: "fees", k: "20" });
+    expect(html).toContain("1 passage from 1 document");
+    expect(html).toContain('href="/entities/ent-1"');
+    expect(html).toContain(`href="/vectors?q=${encodeURIComponent("Annual fees are waived in the first year.")}&amp;k=20"`);
+    for (const label of ["Embedding model", "Provider", "Query tokens", "Estimated cost"]) expect(html).toContain(label);
+    expect(html).not.toContain("tokens_in");
+  });
 
   it("keys the explorer afresh on every render, so a repeated hand-off replaces a search typed since", async () => {
     vectorSearch.mockResolvedValue(result);
