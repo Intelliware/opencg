@@ -42,8 +42,8 @@ flowchart TB
 | Model providers | Supply embeddings, chat and reranking from interchangeable servers | Ollama, an OpenAI-compatible server and a rerank API; see [`MODEL_PROVIDERS.md`](./MODEL_PROVIDERS.md) | Built |
 | Observability | Show what each stage did, how long it took and what it cost | OpenTelemetry in every service; Prometheus, Tempo and Grafana in an opt-in overlay | Built |
 | MCP surface | Give any AI tool one standard way in | The MCP server | Built |
-| Background enrichment | Keep the graph and metadata fresh without a new ingest | Ingest-time extraction exists; the continuous worker is not built | Planned: [`ROADMAP.md`](../ROADMAP.md#add-background-enrichment) |
-| Cache and event streams | Speed up repeat work and carry events between services | Valkey holds admin UI sessions only; cache and streams are not used | Not planned: nothing yet needs them, and each adds an operational burden |
+| Background enrichment | Keep the graph and metadata fresh without a new ingest | The enrichment worker; see [Background enrichment](#background-enrichment) | Built |
+| Cache and event streams | Speed up repeat work and carry events between services | Valkey holds admin UI sessions, answer and agent sandbox limits, and the ingest event stream the enrichment worker reads; there is no cache | Stream built. Cache not planned: nothing yet needs it, and it adds an operational burden |
 
 ## The retrieval pipeline
 

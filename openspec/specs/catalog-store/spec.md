@@ -225,3 +225,63 @@ The catalogue SHALL expose a lookup that returns an entity's `entity_id`, `class
 
 - **WHEN** the lookup is called for an ID with no row in the tenant
 - **THEN** it returns `None`
+
+### Requirement: Upsert reports the previous content hash
+
+`CatalogStore.insert_entity`, an upsert, SHALL return an `EntityWrite` whose `previous_hash` is the row's `content_hash` as it was before the write, or null when the row is new, read under the same row lock as the upsert, and whose `changed` says whether content or classification changed. Callers MUST be able to tell a new, changed and unchanged document apart without a second query.
+
+#### Scenario: Three cases
+
+- **WHEN** an entity is upserted for the first time, then again with the same body, then with a new body
+- **THEN** the calls report `previous_hash` as null, the original hash, and the original hash respectively
+
+### Requirement: Freshness transitions
+
+`freshness_state` SHALL take the values `fresh`, `stale` and `unknown`. Ingest upserts MUST set `fresh` and `last_verified_at = now()`. Only the freshness sweep MUST move a live row between `fresh` and `stale`, in one statement per direction, returning the number of rows changed.
+
+#### Scenario: Sweep updates in bulk
+
+- **WHEN** the sweep runs with a 30-day threshold and 12 live `fresh` rows are older than that
+- **THEN** one statement sets those 12 rows to `stale` and reports 12
+
+#### Scenario: Ingest wins over sweep
+
+- **WHEN** a `stale` row is re-ingested
+- **THEN** it is `fresh` with a new `last_verified_at`, without waiting for a sweep
+
+### Requirement: Enrichment bookkeeping tables
+
+The init script `infra/postgres/init/150_enrichment.sql` SHALL create, idempotently, `opencg.enrichment_job_state` keyed by `(tenant, entity_id, job)` and `opencg.enrichment_schedule` keyed by `(tenant, name)`. The pipeline's schema check MUST name the script when either table is missing.
+
+#### Scenario: Missing table is reported
+
+- **WHEN** the pipeline starts against a volume created before this change
+- **THEN** `/readyz` reports `opencg.enrichment_job_state` missing and names `150_enrichment.sql`
+
+#### Scenario: Re-applying is safe
+
+- **WHEN** `make db-apply SQL=150_enrichment.sql` runs twice
+- **THEN** the second run succeeds and changes nothing
+
+### Requirement: Append-only usage feedback log
+
+The catalogue SHALL store feedback in `opencg.usage_feedback`, one row per rated entity, created by `infra/postgres/init/160_usage_feedback.sql`. Each row MUST record the tenant, principal, correlation ID, the audit row's ID and time, the entity ID, its content hash when rated, the rating, notes and channel. A trigger MUST refuse every `UPDATE` and `DELETE`.
+
+#### Scenario: Feedback rows cannot be changed
+
+- **WHEN** any role runs `UPDATE opencg.usage_feedback SET rating = 'useful'` or `DELETE FROM opencg.usage_feedback`
+- **THEN** the statement fails and no row changes
+
+#### Scenario: Re-rating adds a row
+
+- **WHEN** a principal rates an entity `not_useful` and later rates it `useful` from another retrieval
+- **THEN** both rows exist, and the later one is the principal's current rating
+
+### Requirement: Derived usage score table
+
+The catalogue SHALL keep `opencg.usage_score (tenant, entity_id, score, raters, computed_at)` with primary key `(tenant, entity_id)`, rewritten by the usage score job. `score` MUST lie between 0 and 1, with 0.5 as neutral. The pipeline's schema check MUST name both tables, so `/readyz` fails on a volume missing the script.
+
+#### Scenario: Readiness without the script
+
+- **WHEN** the pipeline starts against a volume where `160_usage_feedback.sql` was never applied
+- **THEN** `GET /readyz` reports the missing tables and is not ready

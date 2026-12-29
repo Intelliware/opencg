@@ -98,9 +98,17 @@
 - [x] 12.4 Stability: a second `induce-kinds` on the same sample adds at most 20% new kinds. Live domain kinds went from 95 to 101: 6 new (6.3%). Five came from hr-confidential and one from hr-public; the other seven sources reused only.
 - [x] 12.5 Lineage: all 50 sampled concepts trace to a document with source URI and revision. 50 of 50.
 - [x] 12.6 No leak: as `demo-reader`, no kind text, kind assignment, link or lineage row derives only from `confidential:*` chunks. Run as `opencg-smoke-reader` (reader role only, the same entitlement as `demo-reader`). It saw 58 of 101 kinds. Of 300 sampled concepts, 260 were visible and 258 kinded, with 439 links and 1,028 lineage rows. Zero problems.
-- [ ] 12.7 If a target misses, record it and the follow-up (threshold tuning, `add-fibo-seed`, strict mode) before archiving. Precision missed (12.3). Half the misses are on kinds created at extraction with no definition, and domain-scoped kinds are applied outside their domain. Candidate follow-ups, for the owner to choose: a definition for every extraction-created kind and definitions in the per-chunk kind subset; a lower `kind_similarity` to fold near-duplicates (`Process`, `Business Process`, `Procedure`); strict mode once kinds are confirmed; or seeding from FIBO (`add-fibo-seed`). Then re-run D10 on the same divisions and draw a new sample.
+- [x] 12.7 If a target misses, record it and the follow-up (threshold tuning, `add-fibo-seed`, strict mode) before archiving. Precision missed (12.3). Half the misses are on kinds created at extraction with no definition, and domain-scoped kinds are applied outside their domain. Candidate follow-ups, for the owner to choose: a definition for every extraction-created kind and definitions in the per-chunk kind subset; a lower `kind_similarity` to fold near-duplicates (`Process`, `Business Process`, `Procedure`); strict mode once kinds are confirmed; or seeding from FIBO (`add-fibo-seed`). Then re-run D10 on the same divisions and draw a new sample. (Done 2026-12-28: recorded as the roadmap item `improve-ontology-kind-precision`, which carries 12.3: the candidate fixes, a re-run of D10 on the same three divisions and a new 50-row sample marked by the owner, target 40 of 50.)
 
 ## 13. Ship
 
 - [x] 13.1 Secret grep on the staged diff; commit and push; open the pull request against `main`. The proposal merged in #20; the implementation is #27, targeting `add-graph-entitlement` (#25) until that merges.
-- [ ] 13.2 On merge, `openspec archive add-domain-ontology` and delete its `ROADMAP.md` item in the same pull request.
+- [x] 13.2 On merge, `openspec archive add-domain-ontology` and delete its `ROADMAP.md` item in the same pull request. (Done: archived on 2026-12-28.)
+
+## Disposition at archive (2026-12-28)
+
+| Task | Disposition |
+|---|---|
+| 12.3 Precision, at least 40 of 50 kind assignments correct | Missed (32 of 50, marked by the implementing agent, not the owner); carried to roadmap `improve-ontology-kind-precision` |
+| 12.7 Record the miss and its follow-up | Done: roadmap `improve-ontology-kind-precision` |
+| 13.2 Archive | Done |

@@ -119,13 +119,12 @@ The ingestion service SHALL expose the following HTTP endpoints on port `8100`:
 - `GET /readyz` - readiness; returns `200` once the underlying storage (Postgres + Qdrant + Ollama embeddings) is reachable.
 - `GET /connectors` - returns a JSON array of `{name, supported, reason?, sources}` entries, built from the connector registry. `git`, `custom-api` and `web` MUST have `supported = true`. `confluence` MUST have `supported = false` with a `reason` naming the change that will implement them, and `sources = []`. `sources` lists the connector's configured sources with their status (see `Connector and source status`).
 - `POST /run/git` - body `{"repo_url": <string>, "classification"?: <string>}`. MUST return `{run_id, status}` immediately and execute the git ingest in a background task in the caller's tenant using the same `pipeline_runner.run` code path as the CLI, which runs a one-off git source through the connector framework.
-- `GET /runs/recent` - returns the caller's tenant's runs among the most recent 100 as `[{run_id, connector, repo, source, trigger, started_at, finished_at, status, parents, chunks, tombstoned, error, classification, requested_by}]`, in-memory, including the runs the scheduler starts. The cap of 100 is shared by every tenant; it MUST NOT return another tenant's runs. `tombstoned` MUST be the number of entities the run's removal sweep tombstoned, and null until the run succeeds or when the sweep was skipped.
-
-Run history MAY be in-memory only. Durability across container restarts is deferred to a follow-up change.
+- `GET /runs/recent` - returns the caller's tenant's 100 most recent runs, newest first, as `[{run_id, connector, repo, source, trigger, started_at, finished_at, status, parents, chunks, tombstoned, embed_errors, error, classification, requested_by}]`, read from the durable run history, including the runs the scheduler starts. It MUST NOT return another tenant's runs. `tombstoned` MUST be the number of entities the run's removal sweep tombstoned, and null until the run succeeds or when the sweep was skipped.
+- `GET /runs` - the paged run history (see `Paged run history`).
 
 `classification` MUST default to `internal` and MUST match `public`, `internal` or `confidential:<domain>` where `<domain>` is lowercase letters, digits and hyphens; any other value MUST be rejected with `400`. Every parent and chunk entity created by the run MUST carry that classification in the catalogue and in the vector payload. The CLI MUST accept the same value through a `--classification` option.
 
-In `oidc` mode, every endpoint except `/healthz` and `/readyz` MUST require a valid access token, `GET /connectors` and `GET /runs/recent` MUST be authorized as `ingestion.read`, and `POST /run/git` MUST be authorized as `ingestion.run` through the shared OPA client, with denials recorded in `opencg.access_audit_log`. `requested_by` MUST be the authenticated principal (the stub principal in `none` mode). The run's removal-sweep audit rows MUST carry that principal, its roles and its authentication method.
+In `oidc` mode, every endpoint except `/healthz` and `/readyz` MUST require a valid access token, `GET /connectors`, `GET /runs/recent` and `GET /runs` MUST be authorized as `ingestion.read`, and `POST /run/git` MUST be authorized as `ingestion.run` through the shared OPA client, with denials recorded in `opencg.access_audit_log`. `requested_by` MUST be the authenticated principal (the stub principal in `none` mode). The run's removal-sweep audit rows MUST carry that principal, its roles and its authentication method.
 
 #### Scenario: Health endpoints
 
@@ -1935,3 +1934,208 @@ The CLI SHALL provide `detect-communities [--force]`, which runs the job once wi
 
 - **WHEN** `graph.communities.enabled` is false and an operator runs `detect-communities`
 - **THEN** the command exits non-zero, says communities are disabled, and writes no run row
+
+### Requirement: Ingest events for new and changed documents
+
+After a parent document and all its chunks are written, ingestion SHALL publish one `IngestEvent` to the Valkey stream `opencg:enrichment:ingest-events`: `document_created` when the document is new, `document_updated` when its `content_hash` changed. It MUST publish nothing for an unchanged document or for a chunk.
+
+#### Scenario: New document
+
+- **WHEN** a git ingest writes a document that was not in the catalogue
+- **THEN** one `document_created` event with its `tenant`, `entity_id`, `source`, `source_uri` and `content_hash` is added to the stream
+
+#### Scenario: Unchanged re-ingest
+
+- **WHEN** the same repository is ingested twice with no file changes
+- **THEN** the second ingest adds no event to the stream
+
+#### Scenario: Edited document
+
+- **WHEN** a re-ingest finds a document whose content hash differs from the stored one
+- **THEN** one `document_updated` event is added for the parent document and none for its chunks
+
+### Requirement: Event publishing is best-effort
+
+A failure to publish an ingest event SHALL NOT fail or slow the ingest beyond one bounded attempt (timeout at most 2 seconds). It MUST log a warning naming the entity ID and increment `opencg_enrichment_events_total{event,outcome="error"}`; a successful publish increments it with `outcome="published"`.
+
+#### Scenario: Valkey down during ingest
+
+- **WHEN** Valkey is unreachable while a repository is ingested
+- **THEN** the ingest run finishes with every document written
+- **AND** `opencg_enrichment_events_total{outcome="error"}` increases once per new or changed document
+
+### Requirement: Run history is stored in Postgres
+
+The ingestion service SHALL store every run it records, one-off and scheduled, as a row of `opencg.ingestion_run` keyed by `run_id` and scoped to the configured tenant, and SHALL update that row in place as the run's status and counts change. Run history MUST survive a restart of the ingestion service or of Postgres. The table MUST be created by a re-runnable init script.
+
+#### Scenario: History survives a restart
+
+- **WHEN** a `POST /run/git` run reaches `succeeded` and the ingestion service is then restarted
+- **THEN** `GET /runs/recent` after the restart still lists that run with its `status`, `parents` and `chunks`
+
+#### Scenario: Scheduled run is stored
+
+- **WHEN** the scheduler runs the `handbook` source
+- **THEN** an `opencg.ingestion_run` row exists with `source = 'handbook'`, `trigger = 'schedule'` and `requested_by = 'opencg-scheduler'`
+
+#### Scenario: Reads are scoped to the tenant
+
+- **WHEN** `opencg.ingestion_run` holds rows for tenants `default` and `other` and the service runs as tenant `default`
+- **THEN** `GET /runs/recent` and `GET /runs` return only the `default` rows
+
+### Requirement: A run is never started without a record
+
+The ingestion service MUST create a run's record before it starts the run. If the record can't be created, `POST /run/git` SHALL return `503` and start nothing, and the scheduler SHALL skip that tick for the source. Failing to update a record after the run started MUST NOT fail the run; it SHALL be logged with the run ID and counted in `opencg_ingestion_run_record_errors_total{op}`.
+
+#### Scenario: Postgres unavailable at submission
+
+- **WHEN** inserting the run record fails and a client posts `POST /run/git`
+- **THEN** the ingestion service answers `503`, no ingest starts, and `opencg_ingestion_run_record_errors_total{op="add"}` increases by one
+- **AND** the pipeline's `POST /ingestion/git/run` answers `503`, not `502`
+
+#### Scenario: Update failure doesn't fail the ingest
+
+- **WHEN** the run record's update to `succeeded` fails after the catalogue writes committed
+- **THEN** the ingested entities stay in the catalogue and `opencg_ingestion_run_record_errors_total{op="update"}` increases by one
+
+#### Scenario: Restart after a failed final update
+
+- **WHEN** a source run's update to `succeeded` failed and the ingestion service then restarts
+- **THEN** the run's row is `interrupted` with an `error` saying no terminal status was recorded
+- **AND** its entities remain in the catalogue and the source's `connector_state` still records the run as succeeded
+
+### Requirement: Interrupted runs are marked at startup
+
+On startup, before it accepts requests or starts the scheduler, the ingestion service SHALL attempt to set every `queued` or `running` run of its tenant to `interrupted`, with a `finished_at` and an `error` saying no terminal status was recorded. It SHALL count them per connector in `opencg_ingestion_runs_total{connector,status="interrupted"}` and MUST NOT change `opencg.connector_state`. A failed attempt MUST NOT stop startup.
+
+#### Scenario: Run cut short by a restart
+
+- **WHEN** the ingestion service stops while a run is `running` and then starts again
+- **THEN** `GET /runs/recent` shows that run with `status = interrupted`, a `finished_at` and a non-empty `error`
+- **AND** the source's `connector_state` row is unchanged
+
+#### Scenario: Recovery fails at startup
+
+- **WHEN** the recovery update fails at startup
+- **THEN** the failure is logged, `opencg_ingestion_run_record_errors_total{op="recover"}` increases by one and the service still starts
+- **AND** the `queued` and `running` rows are unchanged until a later startup's recovery succeeds
+
+#### Scenario: Finished runs are left alone
+
+- **WHEN** the service starts and its history holds `succeeded` and `failed` runs
+- **THEN** those runs keep their status, `finished_at` and `error`
+
+### Requirement: Run history retention
+
+The ingestion service SHALL delete its tenant's runs that started more than `ingestion.runs.retention_days` days ago (default `90`, allowed `1` to `3650`) and are in a terminal status, at startup and after each run finishes. It MUST NOT delete a `queued` or `running` run. A failed prune MUST be logged and counted with `op="prune"` and MUST NOT fail a run.
+
+#### Scenario: Old runs are pruned
+
+- **WHEN** `retention_days = 30` and a `succeeded` run started 31 days ago
+- **THEN** after the next run finishes, that run is no longer in `opencg.ingestion_run`
+
+#### Scenario: Active runs are kept
+
+- **WHEN** a run started 31 days ago is still `running` and `retention_days = 30`
+- **THEN** a prune leaves it in place
+
+#### Scenario: Out-of-range retention is refused
+
+- **WHEN** `ingestion.runs.retention_days` is `0`
+- **THEN** loading the configuration fails with an error naming `ingestion.runs.retention_days`
+
+### Requirement: Paged run history
+
+`GET /runs` SHALL return `{runs, next_before}` with the tenant's runs newest first by `started_at` then `run_id`. It SHALL accept `limit` (1 to 200, default 50), `before` (the cursor from a previous `next_before`), `source` and `status`. `next_before` MUST be `null` when no older run matches. A malformed `before`, an unknown `status` or an out-of-range `limit` MUST return `400`.
+
+#### Scenario: Paging back through history
+
+- **WHEN** the tenant has 120 runs and a client calls `GET /runs?limit=50`, then follows `next_before` twice
+- **THEN** the three pages hold 50, 50 and 20 runs with no run repeated or skipped, and the last page has `next_before = null`
+
+#### Scenario: Stable while new runs arrive
+
+- **WHEN** a new run starts between a client's first and second page requests
+- **THEN** the second page neither repeats a run from the first page nor includes the new run
+
+#### Scenario: Filter by source and status
+
+- **WHEN** a client calls `GET /runs?source=handbook&status=failed`
+- **THEN** every returned run has `source = "handbook"` and `status = "failed"`
+
+#### Scenario: Bad cursor
+
+- **WHEN** a client calls `GET /runs?before=not-a-cursor`
+- **THEN** the response is `400`
+
+### Requirement: Run history through the pipeline
+
+The pipeline SHALL proxy `GET /ingestion/runs` to the ingestion service's `GET /runs`, passing the query string through, and SHALL authorize it as `ingestion.read`.
+
+#### Scenario: Reader sees history
+
+- **WHEN** in `oidc` mode a principal allowed `ingestion.read` calls `GET /ingestion/runs?limit=10` on the pipeline
+- **THEN** the response is the ingestion service's page of at most 10 runs
+
+#### Scenario: Unauthorized caller
+
+- **WHEN** in `oidc` mode a principal without `ingestion.read` calls `GET /ingestion/runs`
+- **THEN** the response is `403` and an `access_audit_log` row records the denial
+
+### Requirement: Kind induction after an ingestion run
+
+When a run finishes with text extraction enabled and ontology induction enabled, the ingestion service SHALL run kind induction for the run's source once per chunk classification from which the run first created at least `min_new_concepts` concepts. Induction MUST NOT change the run's status, and the run summary MUST report the number of kinds created and reused, and the number of concepts kinded.
+
+#### Scenario: A run with enough new concepts triggers induction
+
+- **WHEN** a git run first creates 35 concepts, all from `public` chunks, and `min_new_concepts` is 20
+- **THEN** induction runs once for that run's source
+- **AND** the run summary reports kinds created, kinds reused and concepts kinded
+
+#### Scenario: A small run skips induction
+
+- **WHEN** a run first creates 5 concepts and `min_new_concepts` is 20
+- **THEN** no induction call is made
+- **AND** `opencg_kind_induction_total{outcome="skipped"}` increments
+
+#### Scenario: Extraction off means no induction
+
+- **WHEN** a run finishes with `providers.extraction.enabled = false`
+- **THEN** no induction call is made
+
+### Requirement: Ontology subcommands
+
+The ingestion CLI SHALL provide `induce-kinds --source <uri-prefix>`, which runs kind induction over already-ingested content from that source, and `classify-concepts [--source <uri-prefix>] [--limit N]`, which assigns kinds to unkinded concepts in batches, obeying the grounding mode. Both MUST print a summary and record tokens under their own stages.
+
+#### Scenario: Existing content gets kinds
+
+- **WHEN** an operator runs `opencg-ingest induce-kinds --source git://opencg-corpus-retail-internal/` on a seeded stack
+- **THEN** candidate kinds are created or reused from that source's concepts
+- **AND** the command prints kinds created, kinds reused and concepts kinded
+
+#### Scenario: Classification fills in unkinded concepts
+
+- **WHEN** an operator runs `opencg-ingest classify-concepts --limit 100` and 100 unkinded concepts exist
+- **THEN** each is assigned a kind or left unkinded according to the grounding mode
+- **AND** each assignment has a lineage row with activity `classification`
+- **AND** `opencg_tokens_total{stage="concept_classify"}` increases
+
+#### Scenario: Strict classification leaves candidate kinds unassigned
+
+- **WHEN** grounding is `strict` and the best kind for a concept is a candidate
+- **THEN** the concept stays unkinded
+
+### Requirement: Re-extraction with kinds and lineage
+
+`re-extract` SHALL give the extractor each chunk's embedding for kind selection, read from the vector store by the chunk's point ID, or computed with the configured embedder and token-accounted when the point is missing. It MUST write the same lineage, kind assignment and link rows as the connector hook.
+
+#### Scenario: A missing vector is recomputed
+
+- **WHEN** `re-extract` reaches a chunk whose point is missing from the vector store
+- **THEN** the chunk is embedded with the configured embedder and extracted with a kind subset
+- **AND** the embedding's tokens are accounted
+
+#### Scenario: Re-extraction records lineage
+
+- **WHEN** `re-extract` extracts a concept from a chunk
+- **THEN** an `extraction` lineage row cites the chunk with its current revision
