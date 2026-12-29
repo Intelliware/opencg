@@ -118,8 +118,8 @@ The ingestion service SHALL expose the following HTTP endpoints on port `8100`:
 - `GET /healthz` - liveness, returns `{"status":"ok"}`.
 - `GET /readyz` - readiness; returns `200` once the underlying storage (Postgres + Qdrant + Ollama embeddings) is reachable.
 - `GET /connectors` - returns a JSON array of `{name, supported, reason?, sources}` entries, built from the connector registry. `git`, `custom-api` and `web` MUST have `supported = true`. `confluence` MUST have `supported = false` with a `reason` naming the change that will implement them, and `sources = []`. `sources` lists the connector's configured sources with their status (see `Connector and source status`).
-- `POST /run/git` - body `{"repo_url": <string>, "classification"?: <string>}`. MUST return `{run_id, status}` immediately and execute the git ingest in a background task using the same `pipeline_runner.run` code path as the CLI, which runs a one-off git source through the connector framework.
-- `GET /runs/recent` - returns the most recent 100 runs as `[{run_id, connector, repo, source, trigger, started_at, finished_at, status, parents, chunks, tombstoned, error, classification, requested_by}]`, in-memory, including the runs the scheduler starts. `tombstoned` MUST be the number of entities the run's removal sweep tombstoned, and null until the run succeeds or when the sweep was skipped.
+- `POST /run/git` - body `{"repo_url": <string>, "classification"?: <string>}`. MUST return `{run_id, status}` immediately and execute the git ingest in a background task in the caller's tenant using the same `pipeline_runner.run` code path as the CLI, which runs a one-off git source through the connector framework.
+- `GET /runs/recent` - returns the caller's tenant's runs among the most recent 100 as `[{run_id, connector, repo, source, trigger, started_at, finished_at, status, parents, chunks, tombstoned, error, classification, requested_by}]`, in-memory, including the runs the scheduler starts. The cap of 100 is shared by every tenant; it MUST NOT return another tenant's runs. `tombstoned` MUST be the number of entities the run's removal sweep tombstoned, and null until the run succeeds or when the sweep was skipped.
 
 Run history MAY be in-memory only. Durability across container restarts is deferred to a follow-up change.
 
@@ -170,6 +170,16 @@ In `oidc` mode, every endpoint except `/healthz` and `/readyz` MUST require a va
 
 - **WHEN** principal `alice` with role `admin` in `oidc` mode posts a run that tombstones a removed file
 - **THEN** each of the run's `entity.tombstone` audit rows records `principal = "alice"`, `roles` containing `admin`, `auth_method = "oidc"` and `service = "ingestion"`
+
+#### Scenario: Run lands in the caller's tenant
+
+- **WHEN** an `acme` admin posts `{"repo_url": "<fixture>"}` to `POST /run/git`
+- **THEN** every catalogue row, vector payload, concept and edge written by the run carries tenant `acme`
+
+#### Scenario: Run history is scoped to the caller's tenant
+
+- **WHEN** `acme` triggers a run and a `default` caller calls `GET /runs/recent`
+- **THEN** the `acme` run does not appear in the `default` caller's response
 
 ### Requirement: Symbol-level code chunking
 
@@ -1874,3 +1884,54 @@ Before an error of a `web` source is stored, logged or returned, each start URL 
 
 - **WHEN** a caller with a redirect limit of 0 requests a URL that answers `301`
 - **THEN** the call returns the `301` response with its resolved `Location`, and no second request is made
+
+### Requirement: CLI tenant flag
+
+The ingestion CLI (`git` and `re-extract`) SHALL accept `--tenant` defaulting to the configured `tenant`, and MUST exit non-zero without writing if the value is not in `tenancy.tenants`.
+
+#### Scenario: Unlisted CLI tenant is rejected
+
+- **WHEN** an operator runs `opencg-ingest git --tenant globex ...` and `tenancy.tenants` is `[default, acme]`
+- **THEN** the command exits non-zero naming `globex` and writes no rows
+
+### Requirement: Scheduled community detection
+
+The ingestion service SHALL run community detection every `graph.communities.every_minutes` minutes, first one interval after start-up, on the event loop with one dedicated database connection, running only the Louvain computation in a worker thread. A value of 0 or `enabled: false` MUST NOT start the schedule. Each run SHALL increment `opencg_community_runs_total{tenant,outcome}`.
+
+#### Scenario: The schedule runs the job
+
+- **WHEN** the ingestion service has run for one interval with the default configuration
+- **THEN** a `community_run` row with `trigger = 'schedule'` exists and the runs counter has increased
+
+#### Scenario: The schedule is off
+
+- **WHEN** `OPENCG__GRAPH__COMMUNITIES__EVERY_MINUTES=0`
+- **THEN** the service starts no community loop
+
+#### Scenario: Detection doesn't block requests
+
+- **WHEN** a scheduled run is in progress
+- **THEN** `GET /healthz` on the ingestion service still answers within its usual time
+
+### Requirement: Community job connection discipline
+
+The job SHALL take its advisory lock, do every read and write, and release the lock on one dedicated connection on the event loop, unlocking in a `finally` before the connection returns to the pool. The worker thread MUST NOT use the connection pool.
+
+#### Scenario: A failed run releases its lock
+
+- **WHEN** a run fails after taking the advisory lock
+- **THEN** the lock is released on the same connection, and the next trigger takes it
+
+### Requirement: detect-communities CLI subcommand
+
+The CLI SHALL provide `detect-communities [--force]`, which runs the job once with `trigger = 'cli'` and prints the run's status and operator counts. With `graph.communities.enabled` false it MUST exit non-zero with a clear message.
+
+#### Scenario: A forced run
+
+- **WHEN** an operator runs `detect-communities --force` on an unchanged graph
+- **THEN** the run is recorded as `succeeded`, not `skipped`, and the command prints its status and community count
+
+#### Scenario: Communities disabled
+
+- **WHEN** `graph.communities.enabled` is false and an operator runs `detect-communities`
+- **THEN** the command exits non-zero, says communities are disabled, and writes no run row

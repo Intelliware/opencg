@@ -78,5 +78,5 @@
 
 - [ ] 8.0 Run the candidate review hallway test (design, "How this change is judged") and record the times and agreement in design.md
 - [ ] 8.1 Get the owner's acceptance of a walkthrough of both pages in both themes, at 1440 px and 390 px, by keyboard
-- [ ] 8.2 After `redesign-admin-ui` and `add-graph-entitlement` are archived, turn "Graph commands in the palette" into a MODIFIED delta of "Every primary action is in the command palette", rewriting its typed-search scenario (design D9). Verify with `openspec validate redesign-admin-graph-and-vectors --strict`
+- [x] 8.2 After `redesign-admin-ui` and `add-graph-entitlement` are archived, turn "Graph commands in the palette" into a MODIFIED delta of "Every primary action is in the command palette", rewriting its typed-search scenario (design D9). Verify with `openspec validate redesign-admin-graph-and-vectors --strict` (Done 2026-12-15 in the archive pull request for `redesign-admin-ui` and `add-mcp-connect-page`: the block keeps `add-mcp-connect-page`'s "Go to Connect", adds the three graph commands and their scenario, and the repeated hand-off scenario's search now changes the URL; strict validation passes.)
 - [ ] 8.3 Run `openspec archive redesign-admin-graph-and-vectors` and delete the item from `ROADMAP.md` in the same pull request. Verify with `make check-roadmap`

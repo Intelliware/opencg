@@ -2,7 +2,7 @@
 
 ### Requirement: API action authorization
 
-Every pipeline route other than `/healthz`, `/readyz` and `/metrics` SHALL map to exactly one action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `graph.import`, `vocab.write`, `ingestion.read`, `ingestion.run`) and MUST be authorized by the `opencg.admin` policy before its handler runs. A deny MUST return `403` with `code = "forbidden"` and the policy's reason, without performing the action.
+Every pipeline route other than `/healthz`, `/readyz` and `/metrics` SHALL map to exactly one action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `audit.replay`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `graph.import`, `vocab.write`, `ingestion.read`, `ingestion.run`) and MUST be authorized by the `opencg.admin` policy before its handler runs. A deny MUST return `403` with `code = "forbidden"` and the policy's reason, without performing the action.
 
 #### Scenario: Reader cannot edit the graph
 
@@ -17,8 +17,8 @@ Every pipeline route other than `/healthz`, `/readyz` and `/metrics` SHALL map t
 
 #### Scenario: Audit routes have their own actions
 
-- **WHEN** a client calls `GET /audit/search` or `POST /audit/{audit_id}/legal-hold`
-- **THEN** the pipeline asks the `opencg.admin` policy for `audit.search` or `audit.legal_hold` respectively, not `audit.read`
+- **WHEN** a client calls `GET /audit/search`, `POST /audit/{audit_id}/legal-hold` or `POST /audit/{audit_id}/replay`
+- **THEN** the pipeline asks the `opencg.admin` policy for `audit.search`, `audit.legal_hold` or `audit.replay` respectively, not `audit.read`
 
 #### Scenario: Reader cannot import a semantic model
 

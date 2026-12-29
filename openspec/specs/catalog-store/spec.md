@@ -173,3 +173,55 @@ The catalogue store's entity upsert SHALL write `description` and `owner` on ins
 
 - **WHEN** any role runs `UPDATE` or `DELETE` on `opencg.entity_edit_log`
 - **THEN** the statement fails
+
+### Requirement: Tenant-scoped catalogue routes
+
+`GET /entities`, `GET /entities/{id}`, `DELETE /entities/{id}` and `POST /search/vector` SHALL read and change only entities in the caller's tenant. Lists and counts MUST include only that tenant's rows.
+
+#### Scenario: Entity list contains only the caller's tenant
+
+- **WHEN** tenants `default` and `acme` each hold an entity with source URI `README.md` and an `acme` caller calls `GET /entities`
+- **THEN** the response holds only the `acme` entity and `total` counts only `acme` entities
+
+### Requirement: Another tenant's entity is answered as missing
+
+A request naming an entity ID that belongs to another tenant MUST get the same status, body and audit outcome as an unknown ID (`404 {"detail": "entity not found"}`), and MUST change nothing. A tombstone attempt on it, like one on an unknown ID, MUST NOT write an `access_audit_log` row.
+
+#### Scenario: Detail by another tenant's ID
+
+- **WHEN** an `acme` caller calls `GET /entities/{id}` with the ID of a `default` entity
+- **THEN** the response is `404` with the same body as for a random UUID
+
+#### Scenario: Tombstone of another tenant's entity
+
+- **WHEN** an `acme` admin calls `DELETE /entities/{id}` with the ID of a `default` entity
+- **THEN** the response is `404` with the same body as for a random UUID, the `default` entity is not tombstoned, and no `access_audit_log` row is written, as for a random UUID
+
+### Requirement: Classification-guarded tombstone
+
+The catalogue tombstone operation SHALL accept an optional expected classification. When one is given, the operation MUST change the row only if its current `classification` equals it, and MUST otherwise change nothing and report the row as not found. The idempotency rule of the baseline tombstone requirement still applies.
+
+#### Scenario: Reclassified entity is not tombstoned
+
+- **WHEN** an entity is reclassified from `internal` to `confidential:legal` after the policy judged it as `internal`, and the tombstone is called with expected classification `internal`
+- **THEN** the row is unchanged and the operation returns not found
+- **AND** the route answers `404` and writes no `allow` row
+
+#### Scenario: Matching classification tombstones as before
+
+- **WHEN** the tombstone is called with the entity's current classification
+- **THEN** `tombstoned_at` is set (or kept, if already set) and the row is returned
+
+### Requirement: Entitlement fields lookup
+
+The catalogue SHALL expose a lookup that returns an entity's `entity_id`, `classification`, `source` and `source_uri` for a tenant and ID, including tombstoned rows, and `None` when no row exists. It MUST NOT return the title or body.
+
+#### Scenario: Tombstoned entity is found
+
+- **WHEN** the lookup is called for an entity that is already tombstoned
+- **THEN** it returns the four fields
+
+#### Scenario: Missing entity
+
+- **WHEN** the lookup is called for an ID with no row in the tenant
+- **THEN** it returns `None`
