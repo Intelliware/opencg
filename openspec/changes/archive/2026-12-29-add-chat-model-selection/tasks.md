@@ -35,7 +35,7 @@
 
 - [x] 5.1 The smoke chat stub answers for two model names; the smoke test configures two catalogue entries, asks on the non-default one, and checks the `start` event's model on both `/sandbox/chat` and `/sandbox/agent`, and the token metric's `model` label. Written; CI runs it. The stub answers for `smoke-chat` and `smoke-chat-alt` and counts requests per model; the smoke overlay configures `smoke_chat` (default) and `smoke_alt` through `OPENCG__PROVIDERS__CHAT_MODELS__*` variables; the new step asks both routes on `smoke_alt`, checks `start`, the stub's per-model count, the unknown-model 422 and the token metric label. `bash -n` and the YAML parse pass.
 - [x] 5.2 An e2e spec as `bob` chooses the non-default model and sees its label on the answer; a second does the same on the Agent page. Written; CI runs it. Specs as `bob` in `e2e/chat.spec.ts` and `e2e/agent.spec.ts`; `pnpm typecheck` (including e2e) passes.
-- [ ] 5.3 `make smoke` and `make e2e` pass against the live stack.
+- [x] 5.3 `make smoke` and `make e2e` pass against the live stack. (Done locally on 2026-12-28 at `development` `035834da`, which includes #47, on a fresh volume in `oidc` mode: `make smoke` passed, including "chat and agent ran on smoke_alt ... an unknown model is refused with 422"; `make e2e` passed 141 with 2 skipped, including both "a reader chooses the non-default model" tests on Chat and Agent.)
 
 ## 6. Docs and close-out
 
@@ -43,4 +43,11 @@
 - [x] 6.2 `docs/API.md` (`GET /sandbox/models`, the `model` field on both routes, the new error code) and `docs/ADMIN_UI.md` (the picker on both pages); `make check-docs` passes. Verified: `make check-docs`.
 - [x] 6.3 `CHANGELOG.md` entry.
 - [x] 6.4 Accept `adapter` and configured `capabilities` on entries with a test (D6; `add-provider-adapters` is merged). Verified: `test_config.py::test_chat_model_accepts_adapter_and_configured_capabilities` and the adapter-must-serve-chat refusal.
-- [ ] 6.5 `openspec validate add-chat-model-selection --strict` passes; after `add-answer-sandbox` and `add-agent-sandbox` archive, archive this change and delete its roadmap item in the same PR.
+- [x] 6.5 `openspec validate add-chat-model-selection --strict` passes; after `add-answer-sandbox` and `add-agent-sandbox` archive, archive this change and delete its roadmap item in the same PR. (Done: valid; `add-answer-sandbox` and `add-agent-sandbox` were archived on 2026-12-15; this change was archived on 2026-12-29.)
+
+## Disposition at archive (2026-12-29)
+
+| Task | Disposition |
+|---|---|
+| 5.3 Smoke and e2e on the live stack | Done locally on 2026-12-28 |
+| 6.5 Validate and archive | Done |
