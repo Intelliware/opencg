@@ -54,12 +54,20 @@
 
 ## 7. Live-stack verification
 
-- [ ] 7.1 (Not started: the smoke suite's ingest runs through the CLI, which isn't recorded, so this needs a run started with `POST /ingestion/git/run` and polled to `succeeded` first; owner or next builder. Verify with `make smoke`.) `tests/smoke/run.sh`: after the existing git run succeeds, restart the ingestion container, wait for `readyz`, and assert `GET /ingestion/runs/recent` still lists the run with its counts; assert `GET /ingestion/runs?limit=1` returns one run and a `next_before`.
-- [ ] 7.2 On an existing volume, `make db-apply SQL=125_ingestion_runs.sql`, then `make up-d`, `make smoke` and `make e2e` pass.
-- [ ] 7.3 Manual check: start a run, restart the ingestion container mid-run, confirm the run shows `interrupted` on `/ingestion`.
+- [x] 7.1 `tests/smoke/run.sh`: after the existing git run succeeds, restart the ingestion container, wait for `readyz`, and assert `GET /ingestion/runs/recent` still lists the run with its counts; assert `GET /ingestion/runs?limit=1` returns one run and a `next_before`. (Done: three "Durable run history" steps start two runs with `POST /ingestion/git/run` (a registered fixture copy under `/tmp`, polled to `succeeded`, and a missing path that fails at the clone, so a one-run page has a `next_before` on a fresh volume) with ingestion on the e2e chat-stub overlay, force-recreate ingestion on the smoke configuration, wait for `/readyz`, require both runs to read the same, page with `limit=1` and `before`, and delete the two run rows. They sit after the `/metrics` checks, because recreating ingestion empties its multiprocess counters. Passed in CI run https://github.com/Intelliware/opencg/actions/runs/49665242028.)
+- [x] 7.2 On an existing volume, `make db-apply SQL=125_ingestion_runs.sql`, then `make up-d`, `make smoke` and `make e2e` pass. (CI run https://github.com/Intelliware/opencg/actions/runs/49665242028 proves the fresh-volume path, where the init script creates the table and `make smoke` and `make e2e` pass. Done locally on 2026-12-28 at `development` `035834da`, on a copy of a development volume created on 2026-12-12, before `125_ingestion_runs.sql` existed: the script re-ran cleanly with the table present, and again after `DROP TABLE opencg.ingestion_run`, recreating the table, its indexes and grant; `make smoke` then passed (78 checks). `make e2e` passed 137 of 141 on that volume; the 4 failures come from its accumulated data, not the migration, and all 141 passed on a fresh volume the same day. The 4: two graph tests expect the chat stub's candidates to be new, but the volume already holds those edges; a keyboard test clicks the entity source filter while the page with 4,139 entities is still rendering its loading copy; and an agent test's `/confidential/i` check matches a reader-visible concept named "Confidential data" from an internal source, not a leak.)
+- [x] 7.3 Manual check: start a run, restart the ingestion container mid-run, confirm the run shows `interrupted` on `/ingestion`. (Done locally on 2026-12-28: `POST /run/git` for a 432-document repository; with the run `running`, `docker compose restart ingestion`; once `/healthz` answered, `GET /runs/recent` and the `/ingestion` page showed the run `interrupted` with "no terminal status was recorded before the ingestion service stopped; the run may have finished", and the git connector card read "last run: interrupted". Runs started with the `ingest-git` CLI are not recorded, a design non-goal.)
 - [x] 7.4 `openspec validate add-durable-ingestion-runs --strict` passes offline; `make ci-static` was not run (CI runs it).
 
 ## 8. Ship
 
-- [ ] 8.1 Commit and push; open the PR (after #46 is merged or with #46 as its base).
-- [ ] 8.2 After #46 is archived, `openspec archive add-durable-ingestion-runs` and delete its `ROADMAP.md` item in the same PR.
+- [x] 8.1 Commit and push; open the PR (after #46 is merged or with #46 as its base). (Done: #72 merged into `development` on 2026-12-14, after #46.)
+- [x] 8.2 After #46 is archived, `openspec archive add-durable-ingestion-runs` and delete its `ROADMAP.md` item in the same PR. (Done: `add-connector-framework` (#46) was archived on 2026-12-13; this change was archived on 2026-12-28.)
+
+## Disposition at archive (2026-12-28)
+
+| Task | Disposition |
+|---|---|
+| 7.2 Existing-volume `db-apply`, smoke and e2e | Done locally on 2026-12-28; 4 data-dependent e2e failures on the old volume, all green on a fresh one |
+| 7.3 Restart mid-run shows `interrupted` | Done locally on 2026-12-28 |
+| 8.2 Archive | Done |

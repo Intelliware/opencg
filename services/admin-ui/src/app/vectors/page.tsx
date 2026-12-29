@@ -7,7 +7,7 @@ import { PipelineAuthError } from "@/lib/auth/errors";
 import { pageRead } from "@/lib/auth/interrupts";
 import { currentSession, isOwnNavigation } from "@/lib/auth/request";
 import { PAGES } from "@/lib/pages";
-import { VECTOR_SEARCH_FAILED, VECTOR_TOP_K } from "@/lib/search";
+import { VECTOR_SEARCH_FAILED, clampTopK } from "@/lib/search";
 
 export const dynamic = "force-dynamic";
 
@@ -20,15 +20,16 @@ interface FirstSearch {
 }
 
 /**
- * The search the palette handed over with `?q=`, run here so its results are
- * in the first render (design D5), when the request came from the admin UI. A 403 stays on the page as the inline
- * permission notice; a 401 is left to pageRead, which sends the user to sign
- * in; anything else is shown as a failed search.
+ * The search in `?q=` and `?k=`, from the form, "More like this" or the
+ * palette, run here so its results are in the first render, when the request
+ * came from the admin UI. A 403 stays on the page as the inline permission
+ * notice; a 401 is left to pageRead, which sends the user to sign in; anything
+ * else is shown as a failed search.
  */
-function firstSearch(query: string): Promise<FirstSearch> {
+function firstSearch(query: string, topK: number): Promise<FirstSearch> {
   return pageRead(async () => {
     try {
-      const result = await vectorSearch({ query, top_k: VECTOR_TOP_K });
+      const result = await vectorSearch({ query, top_k: topK });
       return result ? { result } : { error: VECTOR_SEARCH_FAILED };
     } catch (error) {
       if (!(error instanceof PipelineAuthError)) return { error: VECTOR_SEARCH_FAILED };
@@ -38,9 +39,16 @@ function firstSearch(query: string): Promise<FirstSearch> {
   });
 }
 
-export default async function VectorsPage({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
-  const { q: raw } = await searchParams;
-  const query = (Array.isArray(raw) ? raw[0] : raw)?.trim() || undefined;
+const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
+
+export default async function VectorsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string | string[]; k?: string | string[] }>;
+}) {
+  const params = await searchParams;
+  const query = first(params.q)?.trim() || undefined;
+  const topK = clampTopK(first(params.k));
   // A `?q=` link from another site only fills in the field: the search, and
   // its embedding call, wait for the user to press Search.
   const held = Boolean(query) && !(await isOwnNavigation());
@@ -48,7 +56,7 @@ export default async function VectorsPage({ searchParams }: { searchParams: Prom
   // client-side request fires.
   const [readyz, initial, session] = await Promise.all([
     getReadyz(),
-    query && !held ? firstSearch(query) : null,
+    query && !held ? firstSearch(query, topK) : null,
     currentSession(),
   ]);
   // The caller's own tenant (oidc), else the deployment tenant `/readyz` reports (none mode).
@@ -64,12 +72,13 @@ export default async function VectorsPage({ searchParams }: { searchParams: Prom
         </span>
         <span>dimensions: {readyz?.vector_size ?? "?"}</span>
       </p>
-      {/* A new key on every server render, so each hand-off remounts the
-          explorer with its own results, even one whose `q` is already in the
-          URL while the form shows a search typed since. */}
+      {/* A new key on every server render, so each search remounts the
+          explorer with its own results, even a hand-off of the `q` already in
+          the URL while the form shows text typed since. */}
       <VectorExplorer
         key={crypto.randomUUID()}
         initialQuery={query}
+        initialTopK={topK}
         initialHeld={held}
         initialResult={initial?.result}
         initialError={initial?.error}

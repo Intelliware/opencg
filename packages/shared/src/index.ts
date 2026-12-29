@@ -304,6 +304,10 @@ export interface VectorSearchHit {
   classification: string;
   snippet: string;
   collection?: string;
+  /** The passage's document; null for a whole-document point. */
+  parent_entity_id?: string | null;
+  /** The passage's position in its document; null for a whole-document point. */
+  chunk_index?: number | null;
 }
 
 export interface VectorSearchResponse {
@@ -327,8 +331,6 @@ export interface VectorProjectionRequest {
 
 /** A vector hit with its place on the map; coordinates are in [-1, 1]. */
 export interface VectorProjectionPoint extends VectorSearchHit {
-  parent_entity_id?: string | null;
-  chunk_index?: number | null;
   /** 1-based position in the list `/search/vector` returns. */
   rank: number;
   x: number;
@@ -732,6 +734,25 @@ export interface SandboxHistoryTurn {
 export interface SandboxChatRequest {
   question: string;
   history?: readonly SandboxHistoryTurn[];
+  /** A catalogue ID from `GET /sandbox/models`; unset means the tenant's default. */
+  model?: string | null;
+}
+
+/** One item of `GET /sandbox/models`. Never carries a base URL or key. */
+export type SandboxModelUnavailableReason = "not_configured" | "no_tool_calling";
+
+export interface SandboxModel {
+  id: string;
+  label: string;
+  provider: string;
+  model: string;
+  default: boolean;
+  available: boolean;
+  unavailable_reason: SandboxModelUnavailableReason | null;
+  /** Null when the capability read failed (unknown). */
+  tools: boolean | null;
+  thinking: boolean;
+  priced: boolean;
 }
 
 export interface SandboxLimits {
@@ -761,12 +782,16 @@ export interface SandboxAgentRequest {
   goal: string;
   input?: string | null;
   agents?: readonly SandboxAgentSpec[];
+  model?: string | null;
 }
 
 export interface SandboxStartEvent {
   correlation_id: string;
   model: string;
   provider: string;
+  /** The catalogue entry that runs this question or run. */
+  id?: string | null;
+  label?: string | null;
   prompt_version: string;
   /** True when the model reports `thinking` and its reasoning text is requested. */
   reasoning_requested: boolean;

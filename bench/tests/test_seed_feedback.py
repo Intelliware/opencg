@@ -110,3 +110,68 @@ def test_overlap_reports_not_measurable_without_shared_answer_documents():
     assert sf.coverage_and_overlap({"a"}, {"b", "c"})["measurable"] is False
     out = sf.coverage_and_overlap({"a", "b"}, {"b", "c"})
     assert (out["overlap"], out["overlap_share"], out["measurable"]) == (1, 0.5, True)
+
+
+def test_answer_documents_are_a_slices_answerable_corpus_documents():
+    ids = [f"q{i}" for i in range(40)]
+    dev, ev = _dev_ids()[0], next(i for i in ids if slice_of(i, SEED) == "eval")
+    gone = next(i for i in ids if slice_of(i, SEED) == "eval" and i != ev)
+    ds = _ds(
+        [
+            _q(dev, answer_doc="d1"),
+            _q(ev, answer_doc="d2"),
+            _q(gone, answer_doc="not-in-corpus"),
+            _q("un", answerable=False, answer_doc=None),
+        ]
+    )
+    assert sf.answer_documents(ds, SEED, "dev") == {"d1"}
+    assert sf.answer_documents(ds, SEED, "eval") == {"d2"}
+
+
+def test_the_scorecard_prints_the_overlap_and_flags_a_row_without_one():
+    from opencg_bench import report
+    from test_report_robustness import _card
+
+    card = _card()
+    card["usage_boost"] = {"arm": "A4-usage-boost", **sf.coverage_and_overlap({"a", "b"}, {"b"})}
+    md = report.to_markdown(card)
+    assert "## Usage boost: development and evaluation answer documents" in md
+    assert "A4-usage-boost: 1 of 1 evaluation answer documents (100.0%)" in md
+    assert "Not measurable" not in md
+    card["usage_boost"] = {"arm": "A4-usage-boost", **sf.coverage_and_overlap({"a"}, {"b"})}
+    assert "**Not measurable**" in report.to_markdown(card)
+    assert "Usage boost" not in report.to_markdown(_card())
+
+
+@pytest.mark.parametrize("arm", [sf.USAGE_BOOST_ARM, "A4-x"])
+async def test_the_report_carries_the_overlap_only_for_a_run_with_the_usage_boost_row(
+    tmp_path, arm
+):
+    from minicorpus import build
+    from opencg_bench import dataset, report
+    from opencg_bench.runner import Options, plan, start
+    from test_end_to_end import ACCOUNTS, hypotheses_file, inputs, make_runner
+    from test_end_to_end import SEED as RUN_SEED
+
+    ds = dataset.load(build(tmp_path / "c"))
+    runner = make_runner(tmp_path, ds)
+    opts = Options(arms=[arm], models=["gemma"], runs=1, confirmed=True, slice="all")
+    await start(runner, opts, RUN_SEED, hypotheses_file(tmp_path), inputs(tmp_path))
+    await runner.execute(plan(ds, ACCOUNTS, opts, RUN_SEED), False)
+    card = report.build(runner.store, corpus_dir=ds.root, ledger=tmp_path / "L.md", resamples=50)
+    md = (runner.store.dir / "scorecard.md").read_text()
+    if arm != sf.USAGE_BOOST_ARM:
+        assert "usage_boost" not in card and "Usage boost" not in md
+        return
+    # the mini corpus's development questions answer from mortgage-params and hr-bands,
+    # its evaluation questions from hr-policy and fee-schedule: no overlap
+    assert sf.answer_documents(ds, RUN_SEED, "dev") == {"mortgage-params", "hr-bands"}
+    assert card["usage_boost"] == {
+        "arm": sf.USAGE_BOOST_ARM,
+        "eval_answer_documents": 2,
+        "overlap": 0,
+        "overlap_share": 0.0,
+        "measurable": False,
+    }
+    assert "A4-usage-boost: 0 of 2 evaluation answer documents" in md
+    assert "**Not measurable**" in md

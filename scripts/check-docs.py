@@ -12,7 +12,8 @@ Rules (see docs/STYLE.md, "What `make check-docs` enforces"):
 - all files: no paragraph over PARAGRAPH_MAX_WORDS; every fenced code block
   names its language; every image has alt text; every relative link and
   #anchor resolves;
-- docs/*.md: opens with an H1 and then a paragraph.
+- docs/*.md: opens with an H1 and then a paragraph;
+- no PNG under docs/images/ is over IMAGE_MAX_BYTES (600 KB).
 
 Usage: python scripts/check-docs.py [ROOT]
 """
@@ -29,6 +30,7 @@ README_SECTIONS = (
     "How it works",
     "Use it from your AI tools",
     "Try the demo",
+    "See it in action",
     "Admin UI",
     "Status and roadmap",
     "Documentation",
@@ -39,6 +41,7 @@ README_MAX_WORDS = 2500
 OPENING_MAX_WORDS = 120
 README_MAX_TABLE_ROWS = 12
 PARAGRAPH_MAX_WORDS = 150
+IMAGE_MAX_BYTES = 600 * 1024
 ARCHIVE = "openspec/changes/archive/"
 
 FENCE_RE = re.compile(r"^\s*(```+|~~~+)\s*([^\s`]*)")
@@ -288,6 +291,18 @@ def check_doc_opening(doc: Doc) -> list[str]:
     return []
 
 
+def check_images(root: Path) -> list[str]:
+    images = root / "docs" / "images"
+    if not images.is_dir():
+        return []
+    return [
+        f"{png.relative_to(root).as_posix()}: image is {png.stat().st_size // 1024} KB, "
+        f"over the {IMAGE_MAX_BYTES // 1024} KB limit; shrink or re-export it"
+        for png in sorted(images.rglob("*.png"))
+        if png.stat().st_size > IMAGE_MAX_BYTES
+    ]
+
+
 def check(root: Path) -> list[str]:
     root = root.resolve()
     files = [root / "README.md", root / "CONTRIBUTING.md", *sorted((root / "docs").glob("*.md"))]
@@ -303,6 +318,7 @@ def check(root: Path) -> list[str]:
             problems += check_readme(doc, root)
         if path.parent == root / "docs":
             problems += check_doc_opening(doc)
+    problems += check_images(root)
     return problems
 
 

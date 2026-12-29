@@ -2,7 +2,9 @@
 
 import { Play, Square } from "lucide-react";
 import type { FormEvent } from "react";
+import type { SandboxModel } from "@opencg/shared";
 
+import { ModelPicker } from "@/components/ModelPicker";
 import { Button } from "@/components/ui/button";
 
 export interface AgentExample {
@@ -47,6 +49,10 @@ export interface AgentRunFormProps {
   examples?: readonly AgentExample[];
   maxGoalChars?: number;
   maxInputChars?: number;
+  /** The tenant's models; the picker shows nothing when empty. */
+  models?: readonly SandboxModel[];
+  modelId?: string | null;
+  onModelChange?: (id: string) => void;
 }
 
 const FIELD =
@@ -66,6 +72,9 @@ export function AgentRunForm({
   examples = AGENT_EXAMPLES,
   maxGoalChars = 1000,
   maxInputChars = 20000,
+  models = [],
+  modelId = null,
+  onModelChange = () => {},
 }: AgentRunFormProps) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -111,6 +120,7 @@ export function AgentRunForm({
           The input is used only for this run and is not stored. The agent’s searches may quote it, so those queries appear in the audit log.
         </p>
       </div>
+      <ModelPicker id="agent-model" models={models} value={modelId} onChange={onModelChange} disabled={running} />
       <fieldset className="space-y-2" disabled={running}>
         <legend className="text-sm font-medium">Downstream agents</legend>
         <p className="text-xs text-fg-muted">

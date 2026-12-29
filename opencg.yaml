@@ -63,6 +63,24 @@ providers:
     base_url: https://ollama.com
     model: gemma4:31b
     api_key: null
+  # The Chat and Agent pages' model choice (add-chat-model-selection). Leave this
+  # out to offer one model, built from `chat` above. Each ID uses lowercase letters,
+  # digits and underscores; `tenants` limits an entry to those tenants (omit = all);
+  # at most one entry per tenant is `default`. Keys come from the environment, never
+  # from this file: OPENCG__PROVIDERS__CHAT_MODELS__<ID>__API_KEY.
+  # chat_models:
+  #   gemma_cloud:
+  #     label: Gemma 4 31B (Ollama Cloud)
+  #     provider: ollama-cloud
+  #     base_url: https://ollama.com
+  #     model: gemma4:31b
+  #     default: true
+  #   qwen_local:
+  #     label: Qwen 3 14B (local)
+  #     provider: ollama
+  #     base_url: http://ollama:11434
+  #     model: qwen3:14b
+  #     tenants: [default]
   # The cross-encoder for the rerank stage (retrieval.rerank). The `reranker`
   # compose service serves it on the compose network only, under the `rerank`
   # profile (`make up-d RERANK=1`). `llama-cpp` is the label for metrics and pricing.

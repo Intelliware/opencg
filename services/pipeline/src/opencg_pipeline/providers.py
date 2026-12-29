@@ -529,8 +529,8 @@ class OllamaChat:
             message=message,
         )
 
-    async def capabilities(self) -> set[str]:
-        """The model's capabilities from `/api/show`; empty (and a warning) on any failure."""
+    async def read_capabilities(self) -> set[str] | None:
+        """The model's capabilities from `/api/show`; None (and a warning) when the read fails."""
         try:
             resp = await self._client.post(
                 f"{self._base}/api/show", json={"model": self._model}, timeout=10.0
@@ -544,7 +544,11 @@ class OllamaChat:
                 self._model,
                 type(exc).__name__,
             )
-            return set()
+            return None
+
+    async def capabilities(self) -> set[str]:
+        """The model's capabilities; empty when the read fails."""
+        return await self.read_capabilities() or set()
 
     async def close(self) -> None:
         await self._client.aclose()

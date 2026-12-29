@@ -6,6 +6,7 @@ import type {
   RetrievalFunnel,
   SandboxEvent,
   SandboxGraphContextEvent,
+  SandboxModel,
 } from "@opencg/shared";
 
 export const FRAGMENT = {
@@ -200,4 +201,27 @@ export const EVENTS: SandboxEvent[] = [
     },
   },
   { event: "usage", data: { usage: { total_tokens_in: 860, total_tokens_out: 90, total_latency_ms: 2100, by_stage: [], estimated_cost_usd: 0.0021, cost_complete: true } } },
+];
+
+const model = (over: Partial<SandboxModel> & Pick<SandboxModel, "id" | "label">): SandboxModel => ({
+  provider: "ollama-cloud",
+  model: "gemma4:31b",
+  default: false,
+  available: true,
+  unavailable_reason: null,
+  tools: true,
+  thinking: false,
+  priced: true,
+  ...over,
+});
+
+/** `GET /sandbox/models` as the pickers see it. */
+export const MODELS: SandboxModel[] = [
+  model({ id: "gemma_cloud", label: "Gemma 4 31B (Ollama Cloud)", default: true }),
+  model({ id: "qwen_local", label: "Qwen 3 14B (local)", provider: "ollama", model: "qwen3:14b", priced: false, thinking: true }),
+];
+export const ONE_MODEL: SandboxModel[] = [MODELS[0]];
+export const MODELS_ONE_UNAVAILABLE: SandboxModel[] = [
+  MODELS[0],
+  model({ id: "big_hosted", label: "Big hosted model", model: "big:1", available: false, unavailable_reason: "no_tool_calling", tools: false }),
 ];

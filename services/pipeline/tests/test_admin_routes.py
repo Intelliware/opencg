@@ -1137,6 +1137,27 @@ def _vhit(eid: str, score: float) -> VectorHit:
     )
 
 
+def test_vector_search_hits_name_their_document():
+    passage = _vhit("chunk-3", 0.9)
+    passage.payload |= {"parent_entity_id": "doc-d", "chunk_index": 3}
+    stray = _vhit("odd", 0.7)
+    stray.payload |= {"parent_entity_id": "", "chunk_index": True}
+    hits = [passage, _vhit("whole", 0.8), stray]
+    client = _mount(vector=FakeVector(hits=hits))
+
+    resp = client.post("/search/vector", json={"query": "hello", "top_k": 10})
+
+    assert resp.status_code == 200
+    body = resp.json()["hits"]
+    assert [h["entity_id"] for h in body] == ["chunk-3", "whole", "odd"]
+    assert [h["score"] for h in body] == [0.9, 0.8, 0.7]
+    assert [(h["parent_entity_id"], h["chunk_index"]) for h in body] == [
+        ("doc-d", 3),
+        (None, None),
+        (None, None),
+    ]
+
+
 def test_vector_search_drops_tombstoned_entities():
     vector = FakeVector(hits=[_vhit("live", 0.9), _vhit("dead", 0.8)])
     client = _mount(vector=vector, catalog=FakeCatalog(tombstoned=frozenset({"dead"})))

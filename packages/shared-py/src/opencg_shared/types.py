@@ -371,6 +371,9 @@ class VectorSearchHit(BaseModel):
     classification: str = "internal"
     snippet: str
     collection: str | None = None
+    # The passage's document and position; both None for a whole-document point.
+    parent_entity_id: str | None = None
+    chunk_index: int | None = None
 
 
 class VectorSearchResponse(BaseModel):
@@ -395,8 +398,6 @@ class VectorProjectionRequest(BaseModel):
 class VectorProjectionPoint(VectorSearchHit):
     """A vector hit with its place on the map; `rank` is its 1-based list position."""
 
-    parent_entity_id: str | None = None
-    chunk_index: int | None = None
     rank: int
     x: float
     y: float
@@ -823,6 +824,24 @@ class SandboxHistoryTurn(BaseModel):
 class SandboxChatRequest(BaseModel):
     question: str = Field(min_length=1)
     history: list[SandboxHistoryTurn] = Field(default_factory=list)
+    # A catalogue ID from `GET /sandbox/models`; unset means the tenant's default.
+    model: str | None = None
+
+
+class SandboxModel(BaseModel):
+    """One item of `GET /sandbox/models`. Never carries a base URL or key (D7)."""
+
+    id: str
+    label: str
+    provider: str
+    model: str
+    default: bool
+    available: bool
+    unavailable_reason: Literal["not_configured", "no_tool_calling"] | None = None
+    # None when the capability read failed (unknown).
+    tools: bool | None = None
+    thinking: bool = False
+    priced: bool = False
 
 
 class SandboxLimits(BaseModel):
@@ -854,12 +873,16 @@ class SandboxAgentRequest(BaseModel):
     goal: str = Field(min_length=1)
     input: str | None = None
     agents: list[SandboxAgentSpec] = Field(default_factory=list)
+    model: str | None = None
 
 
 class SandboxStartEvent(BaseModel):
     correlation_id: str
     model: str
     provider: str
+    # The catalogue entry that runs this question or run (add-chat-model-selection D8).
+    id: str | None = None
+    label: str | None = None
     prompt_version: str
     # True when the model reports the `thinking` capability and reasoning text is requested.
     reasoning_requested: bool
