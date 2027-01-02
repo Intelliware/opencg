@@ -5,6 +5,7 @@ import {
   GitBranch,
   MessageSquareText,
   LayoutDashboard,
+  Network,
   type LucideIcon,
   Plug,
   ScrollText,
@@ -30,7 +31,7 @@ export interface NavGroup {
 }
 
 /**
- * The nine pages, in the order the spec fixes, grouped for the sidebar. This is
+ * The ten pages, in the order the spec fixes, grouped for the sidebar. This is
  * the one place they are listed: the shortcut map and the command palette read
  * it too, so a new page cannot reach one of the three and miss the others.
  */
@@ -40,6 +41,14 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Explore",
     items: [
       { href: "/graph", label: "Graph", icon: Waypoints, goKey: "g" },
+      {
+        href: "/ontology",
+        label: "Ontology",
+        icon: Network,
+        // "K" for kinds: `G O` is Overview.
+        goKey: "k",
+        keywords: ["kinds", "vocabulary", "concepts", "lineage", "taxonomy"],
+      },
       { href: "/vectors", label: "Vectors", icon: Search, goKey: "v" },
       { href: "/entities", label: "Entities", icon: Database, goKey: "e" },
     ],
@@ -83,7 +92,7 @@ export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
 /**
  * Help is reachable by `G H` and from the palette, but it is not a sidebar
- * link: the sidebar holds exactly the nine pages.
+ * link: the sidebar holds exactly the ten pages.
  */
 export const HELP_ITEM: NavItem = { href: "/help", label: "Help and status", icon: CircleHelp, goKey: "h" };
 
@@ -105,8 +114,6 @@ export function isActivePath(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-/**
- * The full concept page's path for an ID, once a page exists (the ontology
- * admin UI sets it); until then the concept panel hides "Open full page".
- */
-export const CONCEPT_PAGE: ((conceptId: string) => string) | null = null;
+/** The full concept page's path for an ID: the concept panel's "Open full page". */
+export const CONCEPT_PAGE: ((conceptId: string) => string) | null = (conceptId) =>
+  `/ontology/concepts/${encodeURIComponent(conceptId)}`;

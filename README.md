@@ -23,7 +23,7 @@ It lets you:
 - **Retrieve** the most relevant context for a question, using meaning and keywords together, within a token budget.
 - **Govern** what each person sees: every fragment is classified, and a policy decides per request, so two people asking the same question can get different answers.
 - **Connect** Claude Code, Claude Desktop, Cursor, claude.ai or your own agents over MCP.
-- **Inspect** queries, vectors, entities and the knowledge graph in an admin UI, and confirm or reject extracted relationships.
+- **Inspect** queries, vectors, entities and the knowledge graph in an admin UI, browse the domain's vocabulary by kind, and confirm or reject extracted relationships.
 - **Observe** every request: an immutable audit row, an OpenTelemetry trace, and its token usage and estimated cost.
 
 openCG helps most when:
@@ -239,7 +239,7 @@ These screenshots show the admin UI running on the synthetic Juniper Bay Financi
 
 ## Admin UI
 
-The admin UI at `http://localhost:3000` is where you browse the catalogue, explore the knowledge graph, read the audit log, start ingestion runs, test answers in Chat and connect AI tools. Press `⌘K` (or `Ctrl+K`) to jump to any page or action, and `?` to see every keyboard shortcut.
+The admin UI at `http://localhost:3000` is where you browse the catalogue, explore the knowledge graph and its ontology, read the audit log, start ingestion runs, test answers in Chat and connect AI tools. Press `⌘K` (or `Ctrl+K`) to jump to any page or action, and `?` to see every keyboard shortcut.
 
 [`docs/ADMIN_UI.md`](./docs/ADMIN_UI.md) covers every page, the palette, shortcuts, themes and sign-in modes.
 

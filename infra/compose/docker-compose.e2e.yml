@@ -16,6 +16,12 @@ services:
       OPENCG__PROVIDERS__CHAT__PROVIDER: ollama
       OPENCG__PROVIDERS__CHAT__MODEL: smoke-chat
       OPENCG__PROVIDERS__CHAT__API_KEY: ""
+      # `induce-kinds` in global setup works from the fixture's two concepts,
+      # far below the default threshold of twenty (add-ontology-admin-ui).
+      OPENCG__GRAPH__ONTOLOGY__MIN_NEW_CONCEPTS: "1"
+      # Kind names carry the run ID and differ by a few characters; only an exact
+      # name may reuse another run's kind, so each run's kinds stay its own.
+      OPENCG__GRAPH__ONTOLOGY__KIND_SIMILARITY: "1.0"
   admin-ui:
     environment:
       # Serves /e2e-fault, which throws during render so the suite can check the

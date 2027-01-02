@@ -70,7 +70,10 @@ export function Breadcrumbs({ crumbs }: { crumbs: Crumb[] }) {
           <li key={`${crumb.label}-${index}`} className={cn("flex min-w-0 items-center gap-1", !crumb.href && "flex-1")}>
             {index > 0 ? <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden /> : null}
             {crumb.href ? (
-              <Link href={crumb.href} className="shrink-0 rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <Link
+                href={crumb.href}
+                title={crumb.label}
+                className="min-w-0 truncate rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 {crumb.label}
               </Link>
             ) : (

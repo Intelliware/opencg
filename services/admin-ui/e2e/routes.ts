@@ -11,7 +11,10 @@ export { THEMES, type Theme } from "./settle";
 export interface DetailIds {
   entityId: string;
   auditId: number;
+  /** A concept of the run, for the ontology's concept page. */
   conceptId: string;
+  /** The run's "Catalogue kind", for the ontology's kind pages. */
+  kindId: string;
 }
 
 export interface GateRoute {
@@ -26,7 +29,8 @@ export async function detailIds(pipeline: Pipeline, run: Run, purpose: string): 
   await pipeline.retrieve(correlationId, "amber-context protocol");
   const audit = await pipeline.auditFor(correlationId);
   const { catalogue } = await pipeline.runConcepts(run.id);
-  return { entityId, auditId: audit.id, conceptId: catalogue.concept_id };
+  const kinds = await pipeline.runKinds(run.id);
+  return { entityId, auditId: audit.id, conceptId: catalogue.concept_id, kindId: kinds.catalogue.kind_id };
 }
 
 const fixed = (path: string): GateRoute => ({ key: path, path: () => path });
@@ -34,7 +38,7 @@ const fixed = (path: string): GateRoute => ({ key: path, path: () => path });
 /** A phrase every fixture copy's README holds, so the vector page has results to check. */
 export const VECTOR_FIXTURE_QUERY = "amber-context protocol";
 
-/** All nine routes, each graph tab, `/help`, and the connect page's longest snippets. */
+/** All the routes, each graph tab, the five ontology views, `/help`, and the connect page's longest snippets. */
 export const GATE_ROUTES: readonly GateRoute[] = [
   fixed("/"),
   fixed("/graph"),
@@ -43,6 +47,11 @@ export const GATE_ROUTES: readonly GateRoute[] = [
   fixed("/graph?tab=candidates"),
   fixed("/graph?tab=candidates&page=2"),
   fixed("/graph?tab=vocabulary"),
+  fixed("/ontology"),
+  { key: "/ontology?kind=[id]", path: ({ kindId }) => `/ontology?kind=${kindId}` },
+  fixed("/ontology/kinds"),
+  { key: "/ontology/kinds/[id]", path: ({ kindId }) => `/ontology/kinds/${kindId}` },
+  { key: "/ontology/concepts/[id]", path: ({ conceptId }) => `/ontology/concepts/${conceptId}` },
   fixed("/vectors"),
   { key: "/vectors?q=[fixture query]", path: () => `/vectors?q=${encodeURIComponent(VECTOR_FIXTURE_QUERY)}` },
   fixed("/entities"),

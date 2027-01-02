@@ -57,10 +57,11 @@ const STORAGE_STATE =
 
 // The vector page with a rendered result list, as e2e/routes.ts loads it.
 const VECTOR_RESULTS = "/vectors?q=amber-context%20protocol";
-const SIDEBAR = ["/", "/graph", "/vectors", "/entities", "/queries", "/ingestion"];
+const SIDEBAR = ["/", "/graph", "/ontology", "/vectors", "/entities", "/queries", "/ingestion"];
 const SIDEBAR_NAMES = {
   "/": "Overview",
   "/graph": "Graph",
+  "/ontology": "Ontology",
   "/vectors": "Vectors",
   "/entities": "Entities",
   "/queries": "Queries",
@@ -103,6 +104,11 @@ async function main() {
   const seedPage = await seedBrowser.newPage({ storageState: STORAGE_STATE });
   const queryHref = await firstDetailHref(seedPage, "/queries", "/queries/");
   const entityHref = await firstDetailHref(seedPage, "/entities", "/entities/");
+  // The ontology's detail pages: a kind from the review list (all states), and a
+  // concept the browser lists for the smoke fixture's concept names.
+  const kindHref = await firstDetailHref(seedPage, "/ontology/kinds?state=all", "/ontology/kinds/");
+  const ontologyConceptHref = await firstDetailHref(seedPage, "/ontology?q=Smoke", "/ontology/concepts/");
+  // A concept in the graph page's concept panel.
   const conceptHref = await firstDetailHref(seedPage, "/graph?tab=concepts", "/graph?tab=concepts&concept=");
   const landedOn = seedPage.url();
   await seedBrowser.close();
@@ -113,14 +119,31 @@ async function main() {
     );
     process.exit(2);
   }
-  if (!queryHref || !entityHref || !conceptHref) {
+  if (!queryHref || !entityHref || !kindHref || !ontologyConceptHref || !conceptHref) {
     console.error(
-      `hydration-stress: no seed data (queries=${queryHref}, entities=${entityHref}, concepts=${conceptHref}). ` +
+      `hydration-stress: no seed data (queries=${queryHref}, entities=${entityHref}, kind=${kindHref}, ontology concept=${ontologyConceptHref}, concepts=${conceptHref}). ` +
         "Run `make smoke` or `make e2e` first.",
     );
     process.exit(2);
   }
-  const routes = ["/", "/queries", queryHref, "/vectors", "/entities", entityHref, "/ingestion", "/graph", "/chat", "/agent", "/connect", "/help"];
+  const routes = [
+    "/",
+    "/queries",
+    queryHref,
+    "/vectors",
+    "/entities",
+    entityHref,
+    "/ingestion",
+    "/graph",
+    "/ontology",
+    "/ontology/kinds",
+    kindHref,
+    ontologyConceptHref,
+    "/chat",
+    "/agent",
+    "/connect",
+    "/help",
+  ];
   routes.splice(routes.indexOf("/vectors") + 1, 0, VECTOR_RESULTS);
 
   routes.splice(routes.indexOf("/graph") + 1, 0, conceptHref, "/graph?tab=candidates&page=2");

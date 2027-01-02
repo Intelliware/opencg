@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react";
-import type { ConceptDetail, Entity } from "@opencg/shared";
+import type { ConceptDetail, ConceptKind, Entity } from "@opencg/shared";
 import { ConceptPanelView, type ConceptPanelViewProps } from "./ConceptPanel";
 
 const T = "2026-12-12T21:04:14Z";
@@ -147,3 +147,23 @@ export const Phone: Story = {
   parameters: { viewport: { defaultViewport: "mobile1" } },
   globals: { viewport: { value: "mobile1" } },
 };
+
+const kind = (id: string, name: string, parent: string | null = null): ConceptKind => ({
+  kind_id: id,
+  tenant: "default",
+  name,
+  aliases: [],
+  parent_kind_id: parent,
+  origin: "induced",
+  state: "confirmed",
+  created_at: T,
+  updated_at: T,
+});
+const kinds = [kind("product", "Product"), kind("rail", "Payment rail", "product")];
+
+/** On the ontology screens: the kind and its trail. */
+export const WithKind: Story = {
+  args: { load: { status: "ready", concept: { ...concept, kind_id: "rail" } }, kinds },
+};
+/** Unkinded, or the kind is hidden from this caller: the same "No kind". */
+export const NoKind: Story = { args: { kinds } };

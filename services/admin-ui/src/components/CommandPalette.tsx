@@ -114,8 +114,8 @@ interface Section {
  * after them. Typing `ent` then makes "Go to Entities" the active result,
  * while text that matches no command leaves the hand-offs at the top.
  */
-export function paletteSections(query: string, signedIn: boolean): Section[] {
-  const commands = commandsFor(signedIn);
+export function paletteSections(query: string, signedIn: boolean, pathname?: string): Section[] {
+  const commands = commandsFor(signedIn, pathname);
   const text = query.trim();
   if (!text) {
     return GROUP_ORDER.map((group) => ({ id: group, heading: group, commands: commands.filter((c) => c.group === group) }));
@@ -142,9 +142,10 @@ function PaletteBody({
   defaultQuery: string;
   onRun: (command: Command) => void;
 }) {
+  const pathname = usePathname();
   // Lives inside the dialog's content, so every opening starts empty.
   const [query, setQuery] = useState(defaultQuery);
-  const sections = useMemo(() => paletteSections(query, signedIn), [query, signedIn]);
+  const sections = useMemo(() => paletteSections(query, signedIn, pathname), [query, signedIn, pathname]);
 
   return (
     // No vim bindings: Ctrl+K is the palette's own toggle, not "move up".

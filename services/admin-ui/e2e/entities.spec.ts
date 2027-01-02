@@ -19,7 +19,7 @@ test("browse, paginate, open detail and lineage, then tombstone a run chunk", as
     await page.goto("/entities");
     // The loading state renders a disabled copy of the filters until the list streams in.
     await expect(page.getByText(/ matching · showing /)).toBeVisible();
-    await page.getByPlaceholder("source (e.g. git)").fill("git");
+    await page.getByPlaceholder("source (e.g. git)").and(page.locator(":enabled")).fill("git");
     await page.getByRole("button", { name: "Apply" }).click();
     await expect(page).toHaveURL(/[?&]source=git\b/);
     // Newest first, so the run's entities lead the list.
