@@ -55,6 +55,8 @@ async def run_question(
     think: bool,
     tokens_per_char: float = 0.25,
     graph_lookup: LinkLookup | None = None,
+    model_id: str | None = None,
+    model_label: str | None = None,
 ) -> AsyncIterator[Event]:
     """Yield `(event name, payload)` pairs; the first is `start`, the last `answer` or `error`."""
     tool_names = [t.name for t in tools]
@@ -65,6 +67,8 @@ async def run_question(
             correlation_id=correlation_id,
             model=chat.model,
             provider=chat.provider,
+            id=model_id,
+            label=model_label,
             prompt_version=PROMPT_VERSION,
             reasoning_requested=think,
             tools=tool_names,

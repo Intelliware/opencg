@@ -305,7 +305,7 @@ When routing triggers, the pipeline SHALL emit a `pipeline.routing` span with `s
 
 ### Requirement: Default action permissions
 
-The default `opencg.admin` policy SHALL grant `reader` the actions `retrieve`, `search.vector` and every `*.read` action, and MUST grant `admin` every action. It MUST NOT grant `reader` the action `route.structured`. Any action the policy does not know MUST be denied.
+The default `opencg.admin` policy SHALL grant `reader` the actions `retrieve`, `search.vector`, `feedback.submit` and every `*.read` action, and MUST grant `admin` every action. It MUST NOT grant `reader` the action `route.structured`. Any action the policy does not know MUST be denied.
 
 #### Scenario: Reader can browse
 
@@ -316,6 +316,11 @@ The default `opencg.admin` policy SHALL grant `reader` the actions `retrieve`, `
 
 - **WHEN** a principal with roles `["admin"]` calls `DELETE /entities/{id}` for a current-run entity
 - **THEN** the entity is tombstoned
+
+#### Scenario: Reader can rate a retrieval
+
+- **WHEN** a principal with roles `["reader"]` posts valid feedback on their own retrieval
+- **THEN** the policy allows `feedback.submit` and the response is `200`
 
 #### Scenario: Structured routing is admin-only by default
 

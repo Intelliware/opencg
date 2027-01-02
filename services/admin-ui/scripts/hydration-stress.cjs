@@ -55,6 +55,8 @@ const DEFAULT_STATE = path.join(__dirname, "../e2e/.auth/alice.json");
 const STORAGE_STATE =
   process.env.STORAGE_STATE || (fs.existsSync(DEFAULT_STATE) ? DEFAULT_STATE : undefined);
 
+// The vector page with a rendered result list, as e2e/routes.ts loads it.
+const VECTOR_RESULTS = "/vectors?q=amber-context%20protocol";
 const SIDEBAR = ["/", "/graph", "/ontology", "/vectors", "/entities", "/queries", "/ingestion"];
 const SIDEBAR_NAMES = {
   "/": "Overview",
@@ -105,7 +107,9 @@ async function main() {
   // The ontology's detail pages: a kind from the review list (all states), and a
   // concept the browser lists for the smoke fixture's concept names.
   const kindHref = await firstDetailHref(seedPage, "/ontology/kinds?state=all", "/ontology/kinds/");
-  const conceptHref = await firstDetailHref(seedPage, "/ontology?q=Smoke", "/ontology/concepts/");
+  const ontologyConceptHref = await firstDetailHref(seedPage, "/ontology?q=Smoke", "/ontology/concepts/");
+  // A concept in the graph page's concept panel.
+  const conceptHref = await firstDetailHref(seedPage, "/graph?tab=concepts", "/graph?tab=concepts&concept=");
   const landedOn = seedPage.url();
   await seedBrowser.close();
   if (!landedOn.startsWith(BASE_URL)) {
@@ -115,9 +119,9 @@ async function main() {
     );
     process.exit(2);
   }
-  if (!queryHref || !entityHref || !kindHref || !conceptHref) {
+  if (!queryHref || !entityHref || !kindHref || !ontologyConceptHref || !conceptHref) {
     console.error(
-      `hydration-stress: no seed data (queries=${queryHref}, entities=${entityHref}, kind=${kindHref}, concept=${conceptHref}). ` +
+      `hydration-stress: no seed data (queries=${queryHref}, entities=${entityHref}, kind=${kindHref}, ontology concept=${ontologyConceptHref}, concepts=${conceptHref}). ` +
         "Run `make smoke` or `make e2e` first.",
     );
     process.exit(2);
@@ -134,13 +138,15 @@ async function main() {
     "/ontology",
     "/ontology/kinds",
     kindHref,
-    conceptHref,
+    ontologyConceptHref,
     "/chat",
     "/agent",
     "/connect",
     "/help",
   ];
+  routes.splice(routes.indexOf("/vectors") + 1, 0, VECTOR_RESULTS);
 
+  routes.splice(routes.indexOf("/graph") + 1, 0, conceptHref, "/graph?tab=candidates&page=2");
   const started = Date.now();
   await Promise.all(
     Array.from({ length: BROWSERS }, async (_, worker) => {
@@ -187,6 +193,11 @@ async function main() {
             if (!hydrated) {
               counts.unhydrated_pages++;
               note("unhydrated", r, "main heading has no React fiber");
+            }
+            // The concept panel is modal: close it before reaching for the sidebar.
+            if (r === conceptHref) {
+              await page.keyboard.press("Escape");
+              await page.getByRole("dialog").waitFor({ state: "detached" });
             }
             const current = new URL(page.url()).pathname;
             const target = SIDEBAR[(SIDEBAR.indexOf(current) + 1 + worker) % SIDEBAR.length];

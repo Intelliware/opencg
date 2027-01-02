@@ -18,7 +18,7 @@ On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow ra
 | Page | What you can do there |
 |---|---|
 | Overview (`/`) | See recent queries, entity and candidate-edge counts, connectors and the top sources at a glance |
-| Graph (`/graph`) | Explore an interactive map of the knowledge graph, search concepts, review candidate edges and edit the relationship vocabulary |
+| Graph (`/graph`) | Explore an interactive map of the knowledge graph, browse concepts, review the relationships the extractor suggested and edit the relationship vocabulary |
 | Ontology (`/ontology`) | Browse the vocabulary by kind, review the kinds the model proposed, and open a concept to read and edit its kind, definition, relationships and links, and to see where each came from |
 | Vectors (`/vectors`) | Search the catalogue by meaning, and see each hit's score, source and snippet |
 | Entities (`/entities`) | Browse and filter entities, open one for its detail and lineage, or tombstone it |
@@ -31,9 +31,142 @@ On a screen 768 pixels wide or more, you can collapse the sidebar to a narrow ra
 
 Help and status isn't in the sidebar. Reach it from the user menu, the palette, the `G` then `H` shortcut, or the "Check service status" link on an error page.
 
+## Page by page
+
+This section walks through each page with a screenshot, so you can see what to expect before you sign in. The screenshots use the synthetic Juniper Bay Financial Group corpus, a fictional bank that ships with the demo, so every name and figure is made up. The counts and times on your screen will differ. Where a page behaves differently for admins and readers, the section says so.
+
+Two roles matter. A reader can search and browse what their access rules allow. An admin can also change things, such as editing a description or starting an ingestion run.
+
+### Overview
+
+![The Overview page: four summary tiles, a chart of audited retrievals per day and a list of the top sources.](images/admin-ui/overview.png)
+
+Overview is the page you land on. It answers "is anything happening, and is the catalogue healthy?" in one glance.
+
+- **Summary tiles:** recent queries, entities, candidate edges (relationships the graph proposed and nobody has reviewed yet) and connectors.
+- **Query activity:** a chart of audited retrievals per day.
+- **Top sources by entities:** which sources hold the most content. If the count can't be loaded, the card says so.
+
+Everyone who can sign in sees the same page.
+
+### Queries
+
+![The Queries page: a table of recent audited retrievals showing time, principal, tool, query text, cost, latency and status.](images/admin-ui/queries.png)
+
+Queries is the audit log of retrievals. Every time an AI tool or an agent asks openCG for context, a row appears with the time, who asked (the principal), which tool, the question, the estimated cost, the latency and whether it succeeded. Use it to check who is asking what, and what it costs.
+
+Click a row to open its audit record.
+
+![An audit record: who asked, the question, token usage, estimated cost by provider and the fragments in the final context.](images/admin-ui/query-detail.png)
+
+The record shows the principal and the roles it held, the tool, the latency, a hash of the final context, the tokens used and the estimated cost by provider. It also shows how many candidates retrieval considered and which fragments made it into the final answer. Audit rows are append-only: nothing on this page edits or deletes them.
+
+### Vectors
+
+![The Vectors page: a search box, a table of token cost and a ranked list of matching fragments with scores and sources.](images/admin-ui/vectors.png)
+
+Vectors searches the catalogue by meaning, not by exact words. Type a phrase, choose how many hits you want and press **Search**. Each hit shows its rank, title, source, address, a snippet and a similarity score. The page also shows which embedding model ran the search, and what it cost in tokens.
+
+Use it to check whether a question can find the right documents. **Show neighbours** lists the fragments closest to a hit. Press `/` to jump to the search box.
+
+Readers and admins can both run a search.
+
+### Entities
+
+![The Entities page: filters for source, classification and freshness above a table of entities.](images/admin-ui/entities.png)
+
+Entities is the catalogue itself: every document, and every chunk cut from a document. Filter by source, classification or freshness, sort the list, and press **Apply**. The header says how many entities match. Click a title to open it.
+
+![An entity page as an admin sees it: description with an Edit button, metadata, lineage and the document body.](images/admin-ui/entity-detail.png)
+
+An entity page holds the document's description and understanding, its metadata (source, address, classification, freshness and timestamps), its lineage and its body. Lineage links a document to the chunks cut from it, or a chunk back to its parent. Admins can edit the description and tombstone the entity; tombstoning asks you to confirm.
+
+![The same entity page as a reader sees it, without the Edit button.](images/admin-ui/entity-detail-reader.png)
+
+A reader sees the same page without the **Edit** button and the admin actions. Documents a reader's access rules hide don't appear in the list at all.
+
+### Graph
+
+![The Graph page: a map of concepts and relationships, with depth controls and a concept search.](images/admin-ui/graph.png)
+
+Graph shows the knowledge graph openCG extracted from your documents: concepts as nodes and relationships as lines. Four tabs split the work:
+
+- **Map:** an interactive map of one concept and its neighbours, with a list of the concepts it shows and a switch for candidate relationships.
+- **Concepts:** a searchable list of concepts, 50 at a time.
+- **Candidates:** relationships the extractor proposed, waiting for a decision.
+- **Vocabulary:** the relationship types the graph uses.
+
+Click a concept to open its [concept panel](#the-concept-panel). Reviewing candidates and editing the vocabulary are admin actions; readers can explore the map and the concepts. [The Graph page](#the-graph-page) explains each tab in detail.
+
+### Ontology
+
+Ontology shows the same concepts as Graph, but as the domain's vocabulary: grouped by kind, the sort of thing each concept is, such as "Payment rail" or "Regulatory control". Pick a kind in the tree to list its concepts, or search across every kind. Open a concept for its definition, relationships, links and where each came from, or open **Review kinds** to check the kinds the model proposed.
+
+Confirming, renaming and merging kinds, and editing concepts and links, are admin actions; readers can browse everything their access rules allow. [The ontology](#the-ontology) covers the page in detail.
+
+### Ingestion
+
+![The Ingestion page: connector cards, a Run now form for a git repository and an empty run history.](images/admin-ui/ingestion.png)
+
+Ingestion is where content comes in. The connector cards show which connectors this deployment supports, such as git, a custom API and the web, and which are not yet available. **Run now** takes a git repository address and starts an ingestion run. Run history lists past runs, which you can filter by source and status.
+
+Starting a run is an admin action. [`OPERATIONS.md`](./OPERATIONS.md) covers ingestion in depth.
+
+### Chat
+
+![The Chat page: example questions, a question box and a panel for inspecting an answer.](images/admin-ui/chat.png)
+
+Chat answers a question in plain language and shows its working. Pick an example or type your own, press **Ask**, then open the inspector to see the tools the model called, the context it read and where each citation came from. It sees only what your account may read. [Asking a question in Chat](#asking-a-question-in-chat) explains the inspector tab by tab.
+
+### Agent
+
+![The Agent page: a simulation banner, a goal box, an optional input and a list of downstream agents.](images/admin-ui/agent.png)
+
+Agent simulates an orchestrator: you give it a goal, and it looks for context in openCG and turns what it finds into a plan of work for other agents. The lookups are real, and the actions are simulated and never run. Use it to judge whether openCG gives an orchestrator the right context. [Running an agent](#running-an-agent) covers the form and the inspector.
+
+### Connect
+
+![The Connect page: this deployment's MCP endpoint and a tab for each AI tool.](images/admin-ui/connect.png)
+
+Connect shows the MCP endpoint and a ready-made configuration for each AI tool, with one-click installs where the tool supports them. [Connecting an AI tool](#connecting-an-ai-tool) has the details.
+
+### Help and status
+
+![The Help and status page: service status, the MCP endpoint and the keyboard shortcuts.](images/admin-ui/help.png)
+
+Help and status checks that the services are answering and shows the MCP endpoint and the shortcuts. It works without internet access. [The help page](#the-help-page) describes it.
+
+## The Graph page
+
+The knowledge graph is the set of concepts openCG extracted from your documents and the relationships between them, such as "Ledger uses General ledger". The Graph page has four tabs: Map, Concepts, Candidates and Vocabulary. Move between them with the arrow keys, then press `Enter` to open one. Each tab has its own address, such as `/graph?tab=candidates`, so you can bookmark or share it.
+
+### The map
+
+The map draws one concept and its neighbours. When you open it without choosing a concept, it starts on the concept that appears most often among the 50 strongest confirmed relationships. If nothing is confirmed yet, it does the same with candidates, shows them, and says so. If the graph has no relationships at all, it lists a few concepts to start from instead.
+
+Beside the map, a list names every concept it shows, with how many connections each has. Choosing a concept in the list, a node on the map or a result in the map's search moves the map there and opens the concept panel. A key under the toolbar explains the solid lines (confirmed) and the dashed ones (candidates), and the "Show candidate relationships" switch adds or hides the dashed ones.
+
+### Concepts and vocabulary
+
+The Concepts tab lists concepts 50 at a time, with Previous and Next at the bottom and the page number in the address. Search by name, and click a row to open the concept panel. The Vocabulary tab lists the relationship types the extractor may use; admins can add one, edit its description or deprecate it.
+
+### Reviewing candidates
+
+A candidate is a relationship the extractor suggested but nobody has confirmed. The Candidates tab is where you review them. Each one reads as a sentence, such as "Ledger uses General ledger", followed by what the relationship type means, what both concepts are, and the passage from your documents that supports it. Click either concept's name to open it in the concept panel.
+
+Candidates are grouped by the document they came from, so you can review one document's suggestions together; a group that carries on from the previous page says "continued". Filter by relationship type, source document or extractor, or sort by confidence, newest or type. Each choice shows how many candidates it matches, and the filters stay in the address. Confidence shows as a bar on each row. When every candidate has the same confidence, the bars are hidden and a note says so, because the evidence is then the better guide.
+
+As an admin, you review with three actions:
+
+- **Promote** confirms the relationship, so it appears on the map.
+- **Reject** removes it from the queue after you confirm. It's kept, tombstoned, with the reason "rejected in candidate review", and the audit log records who rejected it.
+- **More actions** has Edit type (choose another relationship type), Open in map and Copy IDs.
+
+To review many at once, tick their boxes, Shift-click to select a range, or use "Select all" on a group. A bar then offers Promote selected and Reject selected; rejecting asks once for the whole selection. If some fail, a single message counts what worked and what didn't, and the failed rows stay selected with the reason beside them. When nothing is left, the tab says "Nothing to review" and links to the map. You can also review from the keyboard; see [Keyboard shortcuts](#keyboard-shortcuts).
+
 ## The concept panel
 
-A concept is a term the knowledge graph extracted from your documents, such as a product, a team or a policy. Clicking a concept on the Graph page opens its details in a panel on the right, over the page you were on, so you keep your place in the list or map. Concepts open the panel from a node on the map, the map's search, and a row on the Concepts tab.
+A concept is a term the knowledge graph extracted from your documents, such as a product, a team or a policy. Clicking a concept on the Graph page opens its details in a panel on the right, over the page you were on, so you keep your place in the list or map. Concepts open the panel from a node on the map, the map's search and concept list, a row on the Concepts tab, and either name in a candidate.
 
 The panel shows, for the concept:
 
@@ -96,6 +229,28 @@ When you write text, remember who reads it. A definition or alias you write on a
 
 Everyone sees the edit buttons. If your role can't make a change, the admin UI tells you which action was refused and leaves the page as it was.
 
+
+## Searching by meaning on Vectors
+
+The Vectors page finds the passages in your catalogue closest in meaning to what you type, even when they share no words with it. A passage is one chunk of a document, the unit openCG indexes. Each search turns your text into a vector once, then compares it with every passage you may read.
+
+1. Type what you're looking for in "Search the catalogue…", or press `/` to jump there.
+2. Optionally change the number of results, from 1 to 100 (10 by default).
+3. Press **Search**. The results appear with a line such as "10 passages from 8 documents".
+
+Every search is part of the page's address, as `/vectors?q=<text>&k=<number>`, so you can bookmark it or share it with someone who has the same access. Your browser's Back and Forward buttons move between your earlier searches and show their results again without searching a second time. A search link opened from another website only fills in the field: it runs when you press **Search**.
+
+### Reading the results
+
+Each result is one document, in the order of its best passage, so a document appears once even when several of its passages match. A result shows:
+
+- the document's title, which opens its entity page, with its source, classification and location;
+- its best passage, with its rank among all the passages, its score to four decimal places and a "Passage N" link that opens that chunk's entity page;
+- "N more passages from this document", which reveals the document's other matches.
+
+"More like this" on any passage runs a new search for that passage's text, with the same number of results, so you can explore what sits near it. It's an ordinary search, so Back returns you to where you were.
+
+Under the count, the usage line says what the search spent: the embedding model, the provider, the query tokens and the estimated cost, with the cost by provider beneath. Open "What's this?" for a one-line explanation.
 ## Asking a question in Chat
 
 The Chat page shows how openCG builds an answer, so you can check where it came from. It is the first page in the Test group of the sidebar, before [Agent](#running-an-agent). Open it at `/chat`, with `G` then `T`, or with "Ask a question" in the palette; the old address `/sandbox` redirects here. Type a question and press **Ask** (or `Ctrl+Enter`). A chat model reads your question, calls the same retrieval tools an AI tool can call, and answers with citations such as `F1`. It sees only what your account may read.
@@ -106,6 +261,8 @@ Before your first question the page offers three examples. Pick one, or write yo
 - **Hourly limit reached:** the page says how long to wait.
 - **Already running:** you can have one question in flight at a time.
 - **The model didn't answer:** the provider failed or timed out. Ask again.
+
+Under the question box, a **Model** menu lists the chat models your administrator has made available to you. It starts on the default; pick another before you ask, and each answer shows the name of the model that wrote it. A model that can't be used is greyed out with the reason. With only one model, the page shows its name instead of a menu. The choice lasts for the tab and is not saved.
 
 Answers are plain text. Markup in an answer shows as characters, never as formatting or links. Answers come from a model and can be wrong, so check the sources.
 
@@ -143,6 +300,8 @@ Beside the map, a list of the same concepts works with the keyboard; each entry 
 ## Running an agent
 
 The Agent page simulates the orchestrator agent that would sit outside openCG: it takes a goal, finds the right context in openCG and turns it into a plan of work for other agents. Use it to see how well openCG's context serves such an orchestrator. The lookups are real. The actions are simulated and never executed.
+
+The run form has the same **Model** menu as Chat, and the plan's header shows which model produced it.
 
 A banner on the page says so. Here is what is real and what isn't:
 
@@ -195,6 +354,7 @@ It holds these commands:
 - **Review candidate kinds:** opens the Kinds page on its candidates.
 - **Page actions**, offered only on the page they belong to: on a concept page, Assign kind, Edit definition, Add link and Open this concept in the map; on a kind page, Confirm kind, Rename kind, Change parent and Merge kind into…. Each opens the dialog the page's buttons open.
 - **Start a git ingestion run:** opens the Ingestion page with the repository URL field focused.
+- **Browse concepts**, **Review candidate relationships** and **Manage relationship types:** open the Graph page's Concepts, Candidates and Vocabulary tabs.
 - **Switch to light, dark or system theme.**
 - **Collapse or expand sidebar**, and **Keyboard shortcuts.**
 - **Sign out**, when you're signed in.
@@ -223,12 +383,19 @@ Press `?` anywhere outside a text field to see this list in the admin UI.
 | `[` | Collapse or expand the sidebar |
 | `?` | Show keyboard shortcuts |
 | `Esc` | Close the open dialog, palette or drawer |
+| `J` | Next candidate |
+| `K` | Previous candidate |
+| `P` | Promote the current candidate |
+| `R` | Reject the current candidate |
+| `X` | Select or clear the current candidate |
+| `Shift+X` | Select from the last selected candidate to the current one |
 
 How they behave:
 
 - **Sequences:** for the "Go to" shortcuts, press `G`, let go, then press the second key within one second.
 - **Fields are safe:** single-key shortcuts never fire while you're typing in a field, so typing "ge" in a search box stays text. `⌘K`, `Ctrl+K` and `Esc` work everywhere.
 - **The page search:** `/` works on pages with a search field: Vectors, Ontology, Kinds, the graph's map and its Concepts tab. Elsewhere the key does what your browser normally does with it.
+- **Candidate review:** `J`, `K`, `P`, `R` and `X` work only on the graph's Candidates tab. `R` asks you to confirm before it rejects.
 - **Turning them off:** if you use speech input or your screen reader's own single-key commands, switch off "Single-key shortcuts" in the shortcuts dialog. This browser remembers the setting, and `⌘K`, `Ctrl+K` and `Esc` keep working.
 
 ## Themes

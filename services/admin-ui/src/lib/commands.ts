@@ -9,6 +9,7 @@ import {
   FolderTree,
   PencilLine,
   Keyboard,
+  ListChecks,
   MessageSquareText,
   LogOut,
   Network,
@@ -18,6 +19,7 @@ import {
   PanelLeft,
   Search,
   Sun,
+  Tags,
   Waypoints,
 } from "lucide-react";
 
@@ -191,6 +193,30 @@ export const COMMANDS: Command[] = [
     keywords: ["agent", "goal", "navigate", "plan", "steps", "sandbox"],
     icon: Bot,
     href: "/agent",
+  },
+  {
+    id: "browse-concepts",
+    title: "Browse concepts",
+    group: "Actions",
+    keywords: ["graph", "concept list", "knowledge graph"],
+    icon: Waypoints,
+    href: "/graph?tab=concepts",
+  },
+  {
+    id: "review-candidates",
+    title: "Review candidate relationships",
+    group: "Actions",
+    keywords: ["graph", "candidates", "promote", "reject", "suggestions"],
+    icon: ListChecks,
+    href: "/graph?tab=candidates",
+  },
+  {
+    id: "manage-vocabulary",
+    title: "Manage relationship types",
+    group: "Actions",
+    keywords: ["graph", "vocabulary", "relationship", "type"],
+    icon: Tags,
+    href: "/graph?tab=vocabulary",
   },
   {
     id: "start-ingestion",

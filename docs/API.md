@@ -42,9 +42,12 @@ The answer sandbox lets a signed-in user ask a question and watch how an answer 
 
 | Method and path | Purpose |
 |---|---|
+| `GET /sandbox/models` | The chat models the caller's tenant may use, in configuration order (allowed with action `sandbox.chat` or `sandbox.agent`) |
 | `POST /sandbox/chat` | Ask one question; answers with a `text/event-stream` trace of every step (action `sandbox.chat`) |
 
-The body is `{question, history?}`, where `history` is a list of up to six earlier `{question, answer}` pairs. Each event has an `event:` line with its name and a `data:` line of JSON. The first event is `start`; the last is `answer` or `error`.
+The body is `{question, history?, model?}`, where `history` is a list of up to six earlier `{question, answer}` pairs. Each event has an `event:` line with its name and a `data:` line of JSON. The first event is `start`; the last is `answer` or `error`.
+
+`GET /sandbox/models` returns a list of `{id, label, provider, model, default, available, unavailable_reason, tools, thinking, priced}`. `unavailable_reason` is `not_configured` or `no_tool_calling` when `available` is false, and `tools` is `null` when the model's capabilities could not be read. It never includes a base URL or key. `model` on a chat or agent request is one of those IDs; leave it out to use the tenant's default. An ID that is unknown, or that the caller's tenant may not use, gets `422 sandbox_model_unavailable` (the same body for both) before any model call or rate-limit count, and a tenant with no model gets `503 sandbox_unavailable`. The `start` event carries the chosen model's `id` and `label` as well as its `provider` and `model`.
 
 | Event | Data |
 |---|---|
@@ -79,7 +82,7 @@ Chat offers `retrieve_for_context`, `traverse_graph` and `lookup_graph`. `graph_
 
 #### Agent runs
 
-`POST /sandbox/agent` simulates the orchestrator agent that would sit outside openCG (action `sandbox.agent`). openCG lookups run for real as the caller; actions for other agents are simulated and never executed. The body is `{goal, input?, agents?}`:
+`POST /sandbox/agent` simulates the orchestrator agent that would sit outside openCG (action `sandbox.agent`). openCG lookups run for real as the caller; actions for other agents are simulated and never executed. The body is `{goal, input?, agents?, model?}`:
 
 - `goal` is up to 1,000 characters.
 - `input` is optional text or JSON up to 20,000 characters, used for the run only and never stored or written to audit rows.
@@ -149,7 +152,7 @@ The route requires `audit.replay`, and rerunning also requires `audit.replay_as`
 | `PATCH /entities/{id}` | Edit an entity's description, or reset it to the document's own text (body below; `admin` only) |
 | `POST /entities/{id}/understanding/rating` | Rate a document's understanding from 1 to 5 (body below; `reader` and `admin`) |
 | `DELETE /entities/{id}` | Tombstone (soft delete; idempotent); answers `404` when the entity is missing or the caller may not see it |
-| `POST /search/vector` | Admin vector search `{query, top_k ≤ 100, filters?}`; no audit row; tombstoned entities excluded |
+| `POST /search/vector` | Admin vector search `{query, top_k ≤ 100, filters?}`; no audit row; tombstoned entities excluded. Each hit carries `parent_entity_id` (the passage's document) and `chunk_index` (its 0-based position there), both `null` for a whole-document hit |
 | `POST /search/vector/projection` | A 2D map of the hits `/search/vector` returns for the same query: `{query, top_k ≤ 100 (default 50), filters?}`. Returns `method` (`umap`, `pca` or `none`), `query_point` and `points` (each hit plus `rank`, `x` and `y`, in [-1, 1]). Same entitlement as the list; no audit row; `503` with `code` `projection_unavailable` when the projector is down |
 | `GET /ingestion/connectors` · `POST /ingestion/git/run` · `GET /ingestion/runs` · `GET /ingestion/runs/recent` | Proxies to the ingestion service |
 
@@ -195,7 +198,7 @@ Every graph route answers for the caller only. Each concept and edge is built fr
 | `GET /graph/vocab` · `POST /graph/vocab` · `PATCH /graph/vocab/{name}` · `POST /graph/vocab/{name}/deprecate` | Relationship vocabulary (the same for every caller) |
 | `GET /graph/concepts?state=&search=&kind_id=&unkinded=&limit=&offset=` · `GET /graph/concepts/{id}` | Concept list and search, optionally by kind or only unkinded concepts; one concept with its sources and confirmed and candidate neighbours |
 | `POST /graph/concepts/{id}/promote` · `/demote` · `PATCH` · `DELETE /graph/concepts/{id}` · `POST /graph/concepts/merge` | Concept review: confirm, back to candidate, edit (including `kind_id`, or `null` to clear it), tombstone, merge |
-| `GET /graph/edges?state=&type=&limit=&offset=` | Relationship edges by state (tombstoned edges are never listed), ordered by confidence |
+| `GET /graph/edges?state=&type=&document_id=&extractor_version=&sort=&include=&limit=&offset=` | Relationship edges by state (tombstoned edges are never listed), with both concepts named; filters, sort and counts are described below |
 | `POST /graph/edges/{id}/promote` · `/demote` · `PATCH` · `DELETE /graph/edges/{id}` | Edge review; `DELETE` tombstones |
 | `GET /graph/traverse?concept_id=&depth=&types=&limit=&include_candidates=` | Neighbourhood traversal (depth 1–4, default 2; the map offers 1–3) |
 | `GET /graph/kinds?state=&limit=&offset=` · `GET /graph/kinds/{id}` | Concept kinds (default states `confirmed,candidate`); one kind with its name, definition, confirmed aliases, and for writers its candidate aliases |
@@ -219,6 +222,14 @@ What each caller gets:
 - **Lists.** `GET /graph/concepts` and `GET /graph/edges` read at most `OPENCG__GRAPH__LIST_SCAN_LIMIT` matching rows (default 1,000) and page over the ones you can see. `total` counts those visible rows, and `has_more` is `true` when more remain after this page. Narrow the search to reach rows past the limit.
 - **Communities.** `GET /graph/traverse` nodes and `GET /graph/concepts/{id}` carry `community_id`, a view ID that belongs to your view of the community and is not stored anywhere. Traversal also returns `communities: [{id, label, size}]` for the groups its nodes belong to, and concept detail returns `community: {id, label, size} | null`. Size counts only the members you can see, and no route returns a total. A `summary` is `null` unless summaries are on and every document behind it is readable by you. A hidden or missing concept gives the same `404` as `GET /graph/concepts/{id}`.
 - **Policy outage.** When OPA can't decide, every graph route returns `503` with `{"detail": {"code": "policy_unavailable", "message": "access policy unavailable"}}` and no graph data.
+
+**Listing edges.** Each item of `GET /graph/edges` is the edge plus `from_concept_name`, `to_concept_name`, their descriptions (`from_concept_description`, `to_concept_description`, or `null`) and `evidence`, built from your readable documents as on concept detail. Reviewing candidates needs no second request.
+
+- **Filters.** `type` keeps one relationship type. `document_id` keeps edges with readable evidence in that document, and `extractor_version` keeps edges whose newest readable evidence came from that extractor. A document you can't read matches nothing, exactly as an unknown ID.
+- **Sort.** `confidence` (the default) puts the highest first, `newest` the most recently created, and `type` groups by relationship type. `document` orders by each edge's first readable document, by title and then by position in it, so a reviewer reads one document's relationships together. Any other value is a `400`.
+- **Counts.** `include=facets` adds `facets` to the response. `types` and `extractors` are `[{value, count}]`. `documents` is `[{value, title, count, grouped}]` in `sort=document` order, where `count` is edges with any evidence there and `grouped` is edges listed under it. Each list applies every filter but its own, so you can see where else to go. `grouped`, `confidence_min` and `confidence_max` apply all of them.
+
+Counts and totals cover the visible rows in the scan window. With `include=facets` the window is read before the `type` and `document_id` filters, so on a large graph a filter may reach fewer rows than it does without counts.
 
 **Importing a semantic model.** `POST /graph/import/ossie` needs the `graph.import` permission (admin only by default). Send the model's YAML or JSON text as `document` and a `classification`, which has no default; you must be able to read that classification, and the model's current one if it was imported before. [`ARCHITECTURE.md`](./ARCHITECTURE.md#importing-a-semantic-model) explains what each part of the model becomes.
 
@@ -280,6 +291,6 @@ The tools are listed in [`MCP.md`](./MCP.md#tools).
 
 ## Admin UI (`http://localhost:3000`)
 
-Browser code never calls the pipeline directly. It goes through same-origin Next route handlers: `/api/proxy/search/vector`, `/api/proxy/entities/{id}`, `/api/proxy/ingestion/git/run`, `/api/proxy/graph/**` and `/api/proxy/sandbox/chat`, which streams the answer sandbox's events through without buffering.
+Browser code never calls the pipeline directly. It goes through same-origin Next route handlers: `/api/proxy/search/vector`, `/api/proxy/entities/{id}`, `/api/proxy/ingestion/git/run`, `/api/proxy/graph/**`, `/api/proxy/sandbox/models` and `/api/proxy/sandbox/chat`, which streams the answer sandbox's events through without buffering.
 
 The admin UI also serves `/api/healthz` (liveness that doesn't depend on the pipeline) and, in `oidc` mode, `/api/auth/signin`, `/api/auth/callback` and `/api/auth/signout`.

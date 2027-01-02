@@ -22,7 +22,9 @@ What a service reads comes from its code:
 
 Rules, for each openCG service:
 - no service in any compose file has `env_file`;
-- every key in its `environment:` (base file or overlay) is a setting it reads;
+- every key in its `environment:` (base file or overlay) is a setting it reads
+  (`OPENCG__<SETTING>__<ID>__<FIELD>` counts as a read of a `dict[str, Model]`
+  setting, such as `providers.chat_models`, whose entry IDs are the operator's);
 - every `OPENCG__*` / `OTEL_*` setting it reads, and the wiring REQUIRED_WIRING
   lists for it, is a key in the base file;
 - no name from `.env.keycloak.example` is in its `environment:`;
@@ -251,6 +253,38 @@ def _leaves(annotation, prefix: tuple[str, ...]) -> set[str]:
     return {"OPENCG__" + "__".join(p.upper() for p in prefix)}
 
 
+def dict_entry_prefixes(
+    model: type[BaseModel], prefix: tuple[str, ...] = ()
+) -> dict[str, set[str]]:
+    """Settings that are `dict[str, Model]` fields -> the upper-case field names of an entry.
+
+    The loader nests `OPENCG__<SETTING>__<ID>__<FIELD>` into such a dict, so those
+    per-entry keys are reads of the setting even though the IDs are the operator's.
+    """
+    out: dict[str, set[str]] = {}
+    for name, field in model.model_fields.items():
+        annotation = _unwrap(field.annotation)
+        path = (*prefix, name)
+        if _is_model(annotation):
+            out |= dict_entry_prefixes(annotation, path)
+        elif typing.get_origin(annotation) is dict:
+            args = typing.get_args(annotation)
+            if len(args) == 2 and _is_model(_unwrap(args[1])):
+                setting = "OPENCG__" + "__".join(p.upper() for p in path)
+                out[setting] = {f.upper() for f in _unwrap(args[1]).model_fields}
+    return out
+
+
+def is_dict_entry_key(key: str, reads: set[str], entries: dict[str, set[str]]) -> bool:
+    """`<SETTING>__<ID>__<FIELD>` for a dict-of-models setting the service reads."""
+    for setting, fields in entries.items():
+        if setting in reads and key.startswith(setting + "__"):
+            _, _, field = key[len(setting) + 2 :].partition("__")
+            if field in fields:
+                return True
+    return False
+
+
 def config_path_settings(path: str, model: type[BaseModel]) -> set[str]:
     """The OPENCG__ settings read by `cfg.<path>`. Raises CheckError for an unknown path."""
     segments = path.split(".")
@@ -436,6 +470,7 @@ def check(root: Path) -> list[str]:
                     "environment: instead"
                 )
 
+    entries = dict_entry_prefixes(openCGConfig)
     for name, spec in SERVICES.items():
         if name not in base:
             problems.append(f"{BASE_COMPOSE}: no service `{name}`")
@@ -456,7 +491,11 @@ def check(root: Path) -> list[str]:
                         f"{rel}: `{name}` is given {key}, a bundled Keycloak secret from "
                         f"{KEYCLOAK_EXAMPLE}; no openCG service may receive it"
                     )
-                elif key not in reads.names and key not in OVERLAY_ALLOWED.get(path.name, ()):
+                elif (
+                    key not in reads.names
+                    and key not in OVERLAY_ALLOWED.get(path.name, ())
+                    and not is_dict_entry_key(key, reads.names, entries)
+                ):
                     problems.append(
                         f"{rel}: `{name}` is given {key}, which its code doesn't read; "
                         "remove it from the service's environment:"

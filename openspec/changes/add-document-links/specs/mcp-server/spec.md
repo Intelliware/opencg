@@ -33,9 +33,7 @@ The MCP server SHALL offer `opencg/lookup_graph` with `query` (1 to 500 characte
 
 ### Requirement: MCP tool surface
 
-The MCP server SHALL advertise the five-tool surface (`search`, `retrieve_for_context`, `get_entity`, `traverse_graph`, `submit_feedback`), plus `lookup_graph` when the graph lookup tool is enabled. `retrieve_for_context` remains the canonical retrieval path. **`opencg/traverse_graph` MUST be functional** in this change — the `not_implemented_in_mvp` error path for this specific tool is removed.
-
-The other three tools (`search`, `get_entity`, `submit_feedback`) MUST continue to return `not_implemented_in_mvp` until their respective follow-up changes ship.
+The MCP server SHALL advertise the five-tool surface (`search`, `retrieve_for_context`, `get_entity`, `traverse_graph`, `submit_feedback`), plus `lookup_graph` when the graph lookup tool is enabled. `retrieve_for_context` remains the canonical retrieval path. `opencg/traverse_graph` and `opencg/submit_feedback` MUST be functional. `search` and `get_entity` MUST continue to return `not_implemented_in_mvp` until their follow-up changes ship.
 
 #### Scenario: `tools/list` still advertises five tools
 
@@ -62,7 +60,7 @@ The other three tools (`search`, `get_entity`, `submit_feedback`) MUST continue 
 
 #### Scenario: Other deferred tools still error
 
-- **WHEN** a client calls `opencg/search`, `opencg/get_entity`, or `opencg/submit_feedback`
+- **WHEN** a client calls `opencg/search` or `opencg/get_entity`
 - **THEN** the server returns `isError: true` with `code = "not_implemented_in_mvp"`
 
 ### Requirement: Streamable HTTP transport

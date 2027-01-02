@@ -39,6 +39,10 @@ LEGAL_PHRASE="lgl$(printf '%s' "$RUN_ID" | tr -dc '0-9')"
 VERSIONS_RUN_ID="$RUN_ID-versions"
 VERSIONS_PREFIX="$(fixture_prefix "$VERSIONS_RUN_ID")"
 VERSIONS_PHRASE="ver$(printf '%s' "$RUN_ID" | tr -dc '0-9')"
+# A fourth copy, ingested over HTTP so its run is recorded (durable run history).
+RUNS_RUN_ID="$RUN_ID-runs"
+# A two-chunk document for the enrichment worker's relationship inference.
+ENRICH_RUN_ID="$RUN_ID-enrich"
 # One-word run tokens: every chunk of a copy carries its token, and every query
 # that asserts on a copy's content includes it (design D1).
 RUN_TOKEN="$(fixture_token "$RUN_ID")"
@@ -64,6 +68,11 @@ STAGE_TIMER=""
 OVERALL_TIMER=""
 STAGE_LOG=""
 PRUNE_PENDING=0
+# Set while ingestion runs on the chat stub (the durable-runs step); cleanup()
+# puts it back on the smoke configuration.
+INGESTION_ON_STUB=0
+# Quoted run IDs the durable-runs step recorded and has not deleted yet.
+DURABLE_RUN_IDS=""
 
 say() { printf '\n\e[1;36m▌ %s\e[0m\n' "$*"; }
 pass() { printf '✓ %s\n' "$*"; }
@@ -212,6 +221,14 @@ cleanup() {
   fixture_remove "$LINKS_RUN_ID"
   fixture_remove "$LINKS_LEGAL_RUN_ID"
   fixture_remove "$VERSIONS_RUN_ID"
+  fixture_remove "$RUNS_RUN_ID"
+  if [ "$INGESTION_ON_STUB" = 1 ]; then
+    "${COMPOSE[@]}" up -d --no-deps --force-recreate ingestion >/dev/null 2>&1 || true
+  fi
+  if [ -n "$DURABLE_RUN_IDS" ]; then
+    psql_value "DELETE FROM opencg.ingestion_run WHERE run_id IN ($DURABLE_RUN_IDS)" >/dev/null 2>&1 || true
+  fi
+  fixture_remove "$ENRICH_RUN_ID"
   dcr_cleanup
   auth_cleanup
   if [ -n "$OVERALL_TIMER" ]; then
@@ -734,6 +751,46 @@ assert len(items) == int(sys.argv[2]), (len(items), sys.argv[2])
 ' "$AGENT_CID" "$AGENT_RETRIEVALS" || fail "agent audit rows missing, not tagged tool=sandbox-agent, or not under one correlation ID"
 pass "agent planned, stepped, simulated one action and reported a work item citing [F1]; its retrieval is audited with tool=sandbox-agent ($AGENT_CID)"
 
+say "Model choice: the catalogue lists two models, and both routes run the non-default one"
+MODEL_LIST="$(acurl -fsS "$PIPELINE_URL/sandbox/models")" || fail "GET /sandbox/models failed"
+printf '%s' "$MODEL_LIST" | python3 -c '
+import json, sys
+models = json.load(sys.stdin)
+assert [m["id"] for m in models] == ["smoke_chat", "smoke_alt"], models
+assert [m["default"] for m in models] == [True, False], models
+assert all(m["available"] for m in models), models
+assert not any("base_url" in m or "api_key" in m for m in models), models
+' || fail "/sandbox/models did not list smoke_chat (default) then smoke_alt, both available, without secrets"
+ALT_CHAT_TRACE="$(acurl -fsS -N -X POST "$PIPELINE_URL/sandbox/chat" \
+  -H 'content-type: application/json' \
+  -d '{"question":"What is the amber-context protocol?","model":"smoke_alt"}')" \
+  || fail "POST /sandbox/chat with model smoke_alt failed"
+ALT_AGENT_TRACE="$(acurl -fsS -N -X POST "$PIPELINE_URL/sandbox/agent" \
+  -H 'content-type: application/json' \
+  -d '{"goal":"What is the amber-context protocol?","model":"smoke_alt"}')" \
+  || fail "POST /sandbox/agent with model smoke_alt failed"
+for TRACE in "$ALT_CHAT_TRACE" "$ALT_AGENT_TRACE"; do
+  printf '%s' "$TRACE" | python3 -c '
+import json, sys
+chunks = [c for c in sys.stdin.read().split("\n\n") if c.strip()]
+first = dict(line.split(": ", 1) for line in chunks[0].splitlines())
+assert first["event"] == "start", first
+start = json.loads(first["data"])
+assert (start["id"], start["label"], start["model"]) == ("smoke_alt", "Smoke chat (alt)", "smoke-chat-alt"), start
+' || fail "start event did not carry the chosen model (smoke_alt)"
+done
+acurl -sS -o /dev/null -w '%{http_code}' -X POST "$PIPELINE_URL/sandbox/chat" \
+  -H 'content-type: application/json' \
+  -d '{"question":"q","model":"no_such_model"}' | grep -qx 422 \
+  || fail "an unknown model was not refused with 422"
+ALT_STUB="$("${COMPOSE[@]}" exec -T smoke-chat python -c \
+  "import json,urllib.request; print(json.load(urllib.request.urlopen('http://localhost:11434/stats'))['by_model'].get('smoke-chat-alt', 0))")"
+[ "$ALT_STUB" -ge 2 ] || fail "the chat stub saw $ALT_STUB requests for smoke-chat-alt; expected at least 2"
+ALT_TOKENS="$(curl -fsS "$PIPELINE_URL/metrics" | metrics_sum opencg_tokens_total 'stage="sandbox_answer"' 'model="smoke-chat-alt"')"
+python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 0 else 1)' "$ALT_TOKENS" \
+  || fail "opencg_tokens_total has no model=\"smoke-chat-alt\" series for the sandbox"
+pass "chat and agent ran on smoke_alt (start event, stub requests, tokens labelled smoke-chat-alt=$ALT_TOKENS); an unknown model is refused with 422"
+
 say "Audit search finds the current-run row; a legal hold is placed, recorded and permanent"
 SEARCH_ID="$(acurl -fsS "$PIPELINE_URL/audit/search?correlation_id=smoke-$RUN_ID&tool=retrieve_for_context&limit=5" | python3 -c '
 import json, sys
@@ -847,6 +904,110 @@ for table in context_text audit_replay_log; do
 done
 pass "replay tables are protected from TRUNCATE"
 
+# usage_feedback is append-only, so the smoke's rows stay; they are the ones with
+# this run's correlation ID, and one rater never passes the usage score's rater floor.
+say "Usage feedback: a rating binds to the rater's own retrieval and its returned fragments"
+FEEDBACK_CID="smoke-$RUN_ID-feedback"
+FEEDBACK_NOTE="smoke feedback note $RUN_ID"
+# top_k 1 with entitlement backfill overfetches, so the audit row also holds dropped candidates.
+FEEDBACK_RESP="$(acurl -fsS -X POST "$PIPELINE_URL/retrieve" -H 'content-type: application/json' -d "{
+    \"correlation_id\": \"$FEEDBACK_CID\",
+    \"identity\": {\"principal\":\"local-dev\",\"roles\":[\"admin\",\"reader\"],\"tenant\":\"default\"},
+    \"tool\": \"retrieve_for_context\",
+    \"query\": \"amber-context protocol $RUN_TOKEN\",
+    \"top_k\": 1,
+    \"token_budget\": 2000
+  }")" || fail "retrieve for $FEEDBACK_CID failed"
+RATED_ID="$(printf '%s' "$FEEDBACK_RESP" | python3 -c '
+import json, sys
+print(json.load(sys.stdin)["fragments"][0]["entity_id"])
+')" || fail "retrieve for $FEEDBACK_CID returned no fragment to rate"
+FEEDBACK_AUDIT_ID="$(psql_value "
+  SELECT max(id) FROM opencg.audit_log WHERE correlation_id = '$FEEDBACK_CID' AND outcome = 'ok'
+")"
+[ -n "$FEEDBACK_AUDIT_ID" ] || fail "no ok audit_log row for $FEEDBACK_CID"
+DROPPED_ID="$(psql_value "
+  SELECT d->>'entity_id'
+  FROM opencg.audit_log a, jsonb_array_elements(a.candidate_decisions) d
+  WHERE a.id = $FEEDBACK_AUDIT_ID AND d->>'decision' IN ('drop', 'deny')
+    AND NOT (d->>'entity_id' = ANY(a.final_entity_ids::text[]))
+  LIMIT 1
+")"
+[ -n "$DROPPED_ID" ] || fail "audit_log row $FEEDBACK_AUDIT_ID records no dropped or denied candidate"
+# feedback_post CLIENT PRINCIPAL ENTITY_ID: rate ENTITY_ID under FEEDBACK_CID; prints
+# the status and the error code, or the rated entity IDs on success. PRINCIPAL is
+# the body identity, which only none mode honours.
+feedback_post() {
+  local body code
+  body="$(mktemp)"
+  code="$(acurl_as "$1" -s -o "$body" -w '%{http_code}' -X POST "$PIPELINE_URL/feedback" \
+    -H 'content-type: application/json' -d "{
+      \"correlation_id\": \"$FEEDBACK_CID\",
+      \"identity\": {\"principal\":\"$2\",\"roles\":[\"reader\"],\"tenant\":\"default\"},
+      \"rating\": \"useful\",
+      \"entity_ids\": [\"$3\"],
+      \"notes\": \"$FEEDBACK_NOTE\",
+      \"channel\": \"api\"
+    }")"
+  printf '%s %s\n' "$code" "$(python3 -c '
+import json, sys
+body = json.load(open(sys.argv[1]))
+detail = body.get("detail")
+print(detail.get("code") if isinstance(detail, dict) else ",".join(body.get("rated_entity_ids", [])))
+' "$body" 2>/dev/null || true)"
+  rm -f "$body"
+}
+OWN="$(feedback_post opencg-smoke local-dev "$RATED_ID")"
+[ "$OWN" = "200 $RATED_ID" ] || fail "rating own fragment $RATED_ID returned '$OWN' (want '200 $RATED_ID')"
+if oidc; then
+  RATER="$SMOKE_PRINCIPAL"
+  OTHER="$(feedback_post opencg-smoke-reader local-dev "$RATED_ID")"
+  OTHER_NAME="$READER_PRINCIPAL"
+else
+  RATER="local-dev"
+  OTHER="$(feedback_post opencg-smoke "smoke-other-$RUN_ID" "$RATED_ID")"
+  OTHER_NAME="body principal smoke-other-$RUN_ID"
+fi
+[ "$OTHER" = "404 retrieval_not_found" ] \
+  || fail "$OTHER_NAME rating $FEEDBACK_CID returned '$OTHER' (want '404 retrieval_not_found')"
+DROPPED="$(feedback_post opencg-smoke local-dev "$DROPPED_ID")"
+[ "$DROPPED" = "422 entity_not_in_retrieval" ] \
+  || fail "rating dropped candidate $DROPPED_ID returned '$DROPPED' (want '422 entity_not_in_retrieval')"
+FEEDBACK_ROWS="$(psql_value "
+  SELECT count(*) || ' ' || count(*) FILTER (
+    WHERE principal = '$RATER' AND entity_id = '$RATED_ID' AND audit_id = $FEEDBACK_AUDIT_ID
+      AND rating = 'useful' AND channel = 'api')
+  FROM opencg.usage_feedback WHERE correlation_id = '$FEEDBACK_CID'
+")"
+[ "$FEEDBACK_ROWS" = "1 1" ] \
+  || fail "usage_feedback for $FEEDBACK_CID holds '$FEEDBACK_ROWS' (want '1 1': one row, by $RATER on $RATED_ID)"
+acurl -fsS "$PIPELINE_URL/audit/$FEEDBACK_AUDIT_ID" | python3 -c '
+import json, sys
+text = sys.stdin.read()
+row = json.loads(text)
+assert row["id"] == int(sys.argv[2]), "audit detail returned the wrong row"
+assert sys.argv[1] not in text and not {"rating", "notes"} & set(row), "audit detail holds the feedback"
+' "$FEEDBACK_NOTE" "$FEEDBACK_AUDIT_ID" || fail "GET /audit/$FEEDBACK_AUDIT_ID returned the rating or its note"
+for statement in \
+  "UPDATE opencg.usage_feedback SET rating = 'not_useful' WHERE correlation_id = '$FEEDBACK_CID'" \
+  "DELETE FROM opencg.usage_feedback WHERE correlation_id = '$FEEDBACK_CID'"; do
+  if OUT="$(psql_value "BEGIN; $statement; ROLLBACK;" 2>&1)"; then
+    fail "usage_feedback accepted: $statement"
+  fi
+  grep -q 'usage_feedback is append-only' <<<"$OUT" || fail "unexpected error for '$statement': $OUT"
+done
+for _ in 1 2; do
+  "${COMPOSE[@]}" exec -T postgres \
+    sh -c 'psql -v ON_ERROR_STOP=1 --no-psqlrc -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+    <"$ROOT/infra/postgres/init/160_usage_feedback.sql" >/dev/null \
+    || fail "re-applying 160_usage_feedback.sql failed"
+done
+KEPT="$(psql_value "
+  SELECT count(*) FROM opencg.usage_feedback WHERE correlation_id = '$FEEDBACK_CID' AND rating = 'useful'
+")"
+[ "$KEPT" = 1 ] || fail "after re-applying 160 usage_feedback holds $KEPT useful rows for $FEEDBACK_CID (want 1)"
+pass "own fragment rated (200); $OTHER_NAME got 404; dropped candidate $DROPPED_ID got 422; one row written, absent from the audit detail; UPDATE and DELETE refused; 160 applied twice"
+
 say "Vector search current-run fixture"
 VS="$(acurl -fsS -X POST "$PIPELINE_URL/search/vector" \
   -H 'content-type: application/json' \
@@ -855,9 +1016,12 @@ printf '%s' "$VS" | python3 -c '
 import json, sys
 payload = json.load(sys.stdin)
 prefix = sys.argv[1]
-assert any(item["source_uri"].startswith(prefix) for item in payload["hits"]), payload
+run_hits = [item for item in payload["hits"] if item["source_uri"].startswith(prefix)]
+assert run_hits, payload
+for item in run_hits:
+    assert isinstance(item["parent_entity_id"], str) and isinstance(item["chunk_index"], int), item
 ' "$SOURCE_PREFIX"
-pass "vector search returned a current-run hit"
+pass "vector search returned a current-run hit, naming its document and passage"
 
 say "Vector projection: the map holds the list's hits, in range"
 PROJ_START="$(python3 -c 'import time; print(time.time())')"
@@ -1458,6 +1622,177 @@ assert any(item["name"] == "git" and item["supported"] for item in json.load(sys
 '
 pass "git connector advertised"
 
+say "Background enrichment: the worker is healthy and the fixture's README has one ingest event"
+ENRICHMENT_URL="${ENRICHMENT_URL:-http://localhost:$(cfg OPENCG__ENRICHMENT__HOST_PORT 8190)}"
+curl -fsS "$ENRICHMENT_URL/healthz" | python3 -c 'import json, sys; assert json.load(sys.stdin)["status"] == "ok"' \
+  || fail "enrichment worker /healthz at $ENRICHMENT_URL is not ok"
+# enrichment_events ENTITY_ID: ENTITY_ID's entries on the ingest-event stream
+# since the smoke started (less a minute for clock skew), as a JSON list.
+enrichment_events() {
+  "${COMPOSE[@]}" exec -T ingestion uv run --package opencg-ingestion python -c '
+import json, os, sys
+import redis
+from opencg_ingestion.enrichment.events import INGEST_STREAM
+client = redis.from_url(os.environ["OPENCG__VALKEY__URL"], decode_responses=True)
+entries = client.xrange(INGEST_STREAM, min=sys.argv[1])
+print(json.dumps([{"id": i, "fields": f} for i, f in entries if f.get("entity_id") == sys.argv[2]]))
+' "$((${SMOKE_START_NS%000000000} - 60))000" "$1" </dev/null
+}
+README_ROW="$(psql_value "
+  SELECT entity_id, content_hash FROM opencg.entity
+  WHERE source_uri = '${SOURCE_PREFIX}README.md' AND parent_entity_id IS NULL
+")"
+IFS='|' read -r README_ID README_HASH <<<"$README_ROW"
+[ -n "$README_ID" ] || fail "no current-run parent entity for README.md"
+README_EVENTS="$(enrichment_events "$README_ID")" || fail "could not read the enrichment stream"
+README_EVENT_ID="$(printf '%s' "$README_EVENTS" | python3 -c '
+import json, sys
+events = json.load(sys.stdin)
+assert len(events) == 1, f"want one event for the README, got {events}"
+fields = events[0]["fields"]
+want = {"type": "document_created", "content_hash": sys.argv[1], "source_uri": sys.argv[2]}
+assert {k: fields.get(k) for k in want} == want, fields
+print(events[0]["id"])
+' "$README_HASH" "${SOURCE_PREFIX}README.md")" || fail "the README's ingest event is missing or wrong"
+pass "worker /healthz ok; one document_created event ($README_EVENT_ID) for README.md at its content hash"
+
+say "Background enrichment: a forced freshness sweep marks the back-dated README stale"
+README_FRESHNESS_ROW="$(psql_value "
+  SELECT last_verified_at, freshness_state FROM opencg.entity WHERE entity_id = '$README_ID'
+")"
+IFS='|' read -r README_VERIFIED README_FRESHNESS <<<"$README_FRESHNESS_ROW"
+[ "$README_FRESHNESS" = fresh ] || fail "README freshness_state is '$README_FRESHNESS' before the sweep (want fresh)"
+psql_value "
+  UPDATE opencg.entity SET last_verified_at = now() - interval '400 days' WHERE entity_id = '$README_ID'
+" >/dev/null || fail "could not back-date last_verified_at on $README_ID"
+# Another worker holding the sweep's lock makes the run report a skip; retry.
+force_freshness_sweep() {
+  local out
+  out="$("${COMPOSE[@]}" exec -T enrichment-worker \
+    uv run --package opencg-ingestion opencg-ingest enrichment run freshness_sweep </dev/null)" || return
+  grep -qx 'freshness_sweep: ran' <<<"$out"
+}
+SWEPT_STATE=""
+if wait_until 30 force_freshness_sweep; then
+  SWEPT_STATE="$(psql_value "SELECT freshness_state FROM opencg.entity WHERE entity_id = '$README_ID'")"
+fi
+psql_value "
+  UPDATE opencg.entity SET last_verified_at = '$README_VERIFIED', freshness_state = '$README_FRESHNESS'
+  WHERE entity_id = '$README_ID'
+" >/dev/null || fail "could not restore last_verified_at and freshness_state on $README_ID"
+[ -n "$SWEPT_STATE" ] || fail "opencg-ingest enrichment run freshness_sweep did not run within 30s"
+[ "$SWEPT_STATE" = stale ] || fail "README freshness_state is '$SWEPT_STATE' after the sweep (want stale)"
+pass "the forced sweep moved README.md from fresh to stale; last_verified_at and freshness_state restored"
+
+ingest_enrichment_fixture() {
+  local filler="" revision
+  for _ in $(seq 1 18); do
+    filler+="The openCG catalogue keeps context windows small for an AI tool. "
+  done
+  fixture_new "$ENRICH_RUN_ID"
+  fixture_put "$ENRICH_RUN_ID" enrichment.md "# Smoke enrichment
+
+Smoke run: $ENRICH_RUN_ID. $filler
+
+## Second section
+
+Smoke run: $ENRICH_RUN_ID. $filler"
+  fixture_commit "$ENRICH_RUN_ID"
+  revision="$("${COMPOSE[@]}" exec -T ingestion git -C "$(fixture_dir "$ENRICH_RUN_ID")" rev-parse HEAD)" \
+    || return
+  fixture_register "$ENRICH_RUN_ID" "$revision"
+  fixture_ingest "$ENRICH_RUN_ID" stub internal
+}
+run_timed "Background enrichment: ingest a two-chunk fixture document" \
+  "$SMOKE_INGEST_TIMEOUT_SECONDS" ingest_enrichment_fixture
+
+say "Background enrichment: relationship inference on its ingest event writes a cross-chunk candidate edge"
+ENRICH_PREFIX="$(fixture_prefix "$ENRICH_RUN_ID")"
+ENRICH_ROW="$(psql_value "
+  SELECT p.entity_id, count(c.entity_id)
+  FROM opencg.entity p
+  LEFT JOIN opencg.entity c ON c.parent_entity_id = p.entity_id AND c.tombstoned_at IS NULL
+  WHERE p.source_uri = '${ENRICH_PREFIX}enrichment.md' AND p.parent_entity_id IS NULL
+  GROUP BY p.entity_id
+")"
+IFS='|' read -r ENRICH_ID ENRICH_CHUNKS <<<"$ENRICH_ROW"
+[ -n "$ENRICH_ID" ] || fail "no parent entity for ${ENRICH_PREFIX}enrichment.md"
+[ "$ENRICH_CHUNKS" = 2 ] || fail "the enrichment fixture document has $ENRICH_CHUNKS chunks (want 2)"
+ENRICH_EVENT="$(enrichment_events "$ENRICH_ID" | python3 -c '
+import json, sys
+events = json.load(sys.stdin)
+assert len(events) == 1, f"want one event, got {events}"
+print(json.dumps(events[0]["fields"]))
+')" || fail "the enrichment fixture document does not have exactly one ingest event"
+# The stack's worker runs with inference off (it spends tokens), so the job runs
+# here, on the stream entry, with the chat stub. A worker with inference on
+# handles the entry itself with its own model, so there is nothing to assert.
+INFER_OUT="$("${COMPOSE[@]}" exec -T \
+  -e OPENCG__PROVIDERS__CHAT__ADAPTER=ollama \
+  -e OPENCG__PROVIDERS__CHAT__BASE_URL=http://smoke-chat:11434 \
+  -e OPENCG__PROVIDERS__CHAT__PROVIDER=ollama \
+  -e OPENCG__PROVIDERS__CHAT__MODEL=smoke-chat \
+  -e OPENCG__PROVIDERS__CHAT__API_KEY= \
+  enrichment-worker uv run --package opencg-ingestion python -c '
+import asyncio, json, sys
+from opencg_ingestion.enrichment import inference
+from opencg_pipeline.registry import build_chat
+from opencg_pipeline.storage.catalog import CatalogStore
+from opencg_shared import load_config
+
+async def main():
+    cfg = load_config()
+    if cfg.enrichment.inference.enabled:
+        print("worker")
+        return
+    catalog = CatalogStore(cfg.postgres.url)
+    await catalog.connect()
+    chat = build_chat(cfg.endpoint_for("chat"))
+    try:
+        print(await inference.make_event_handler(catalog, chat, cfg)(json.loads(sys.argv[1])))
+    finally:
+        await chat.close()
+        await catalog.close()
+
+asyncio.run(main())
+' "$ENRICH_EVENT" </dev/null)" || fail "the relationship-inference job failed on $ENRICH_ID"
+if [ "$INFER_OUT" = worker ]; then
+  printf '\e[33m○ skipped: the enrichment worker runs inference with its own chat model; no stub edge to check\e[0m\n'
+else
+  [ "$INFER_OUT" = ok ] || fail "the relationship-inference job returned '$INFER_OUT' for $ENRICH_ID (want ok)"
+  INFERRED="$(psql_value "
+    SELECT e.edge_id || ' ' || e.type || ' ' || e.state || ' ' || count(DISTINCT v.entity_id)
+    FROM opencg.relationship_edge e
+    JOIN opencg.relationship_evidence v ON v.edge_id = e.edge_id
+    JOIN opencg.entity chunk ON chunk.entity_id = v.entity_id
+    WHERE chunk.parent_entity_id = '$ENRICH_ID'
+      AND e.extractor_version LIKE 'relationship-inference/v1/%'
+      AND v.extractor_version LIKE 'relationship-inference/v1/%'
+    GROUP BY e.edge_id
+  ")"
+  read -r INFERRED_EDGE INFERRED_TYPE INFERRED_STATE INFERRED_CHUNKS <<<"$INFERRED"
+  [ -n "$INFERRED_EDGE" ] && [ "$(wc -l <<<"$INFERRED")" -eq 1 ] \
+    || fail "want one relationship-inference/v1/ edge on $ENRICH_ID's chunks, got: ${INFERRED:-none}"
+  [ "$INFERRED_TYPE $INFERRED_STATE $INFERRED_CHUNKS" = "depends_on candidate 2" ] \
+    || fail "inferred edge $INFERRED_EDGE is '$INFERRED_TYPE $INFERRED_STATE' with evidence from $INFERRED_CHUNKS chunks (want 'depends_on candidate' from 2)"
+  INFERRED_AUDIT="$(psql_value "
+    SELECT actor FROM opencg.graph_audit_log
+    WHERE target_kind = 'edge' AND target_id = '$INFERRED_EDGE' AND to_state = 'candidate'
+  ")"
+  [ "$INFERRED_AUDIT" = enrichment-worker ] \
+    || fail "graph_audit_log for inferred edge $INFERRED_EDGE has actor '${INFERRED_AUDIT:-none}' (want enrichment-worker)"
+  JOB_STATUS="$(psql_value "
+    SELECT status FROM opencg.enrichment_job_state
+    WHERE entity_id = '$ENRICH_ID' AND job = 'relationship_inference'
+  ")"
+  # The prune removes the copy's entities, concepts and edges; this row is ours alone.
+  psql_value "
+    DELETE FROM opencg.enrichment_job_state WHERE entity_id = '$ENRICH_ID'
+  " >/dev/null || fail "could not remove the job-state row for $ENRICH_ID"
+  [ "$JOB_STATUS" = ok ] || fail "enrichment_job_state for $ENRICH_ID is '${JOB_STATUS:-none}' (want ok)"
+  pass "candidate depends_on edge $INFERRED_EDGE (relationship-inference/v1/smoke-chat) joins concepts from 2 chunks; audited as enrichment-worker; job state ok"
+fi
+
 say "Verify current-run Graphifyy graph"
 CODE_COUNTS="$(psql_value "
   SELECT
@@ -2054,6 +2389,102 @@ case "$OTEL_ENDPOINT_NORMALIZED" in
     ;;
 esac
 
+# Durable run history. The CLI ingests above are not recorded as runs, so two
+# runs start over HTTP: one over a fixture copy, and one over a missing path
+# that fails at the clone (a second run, so a one-run page has a next_before on
+# a fresh volume). An HTTP run uses the service's own chat settings, so
+# ingestion runs on the chat stub (the e2e overlay) until the restart puts it
+# back. Recreating ingestion empties its multiprocess metrics, so this comes
+# after the /metrics checks. The copy's catalogue rows go with the next prune.
+say "Durable run history: start two git runs over HTTP"
+STUB_COMPOSE=("${COMPOSE[@]}")
+if [ "${OPENCG_E2E:-0}" != "1" ]; then
+  STUB_COMPOSE+=(-f "$ROOT/infra/compose/docker-compose.e2e.yml")
+fi
+INGESTION_ON_STUB=1
+"${STUB_COMPOSE[@]}" up -d --wait --no-deps ingestion || fail "could not recreate ingestion on the chat stub"
+fixture_create "$RUNS_RUN_ID" stub || fail "could not create the $RUNS_RUN_ID fixture copy"
+# start_git_run REPO_URL: POST /ingestion/git/run as the smoke account; print the run ID.
+start_git_run() {
+  acurl -fsS -X POST "$PIPELINE_URL/ingestion/git/run" \
+    -H 'content-type: application/json' -d "{\"repo_url\": \"$1\"}" | python3 -c '
+import json, re, sys
+run_id = json.load(sys.stdin)["run_id"]
+assert re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", run_id), run_id
+print(run_id)
+'
+}
+# recorded_run RUN_ID: the run as GET /ingestion/runs/recent lists it,
+# status|parents|chunks|tombstoned|embed_errors|has_error; fails when unlisted.
+recorded_run() {
+  acurl -fsS "$PIPELINE_URL/ingestion/runs/recent" | python3 -c '
+import json, sys
+run = next((r for r in json.load(sys.stdin) if r["run_id"] == sys.argv[1]), None)
+if run is None:
+    raise SystemExit(1)
+fields = [run[k] for k in ("status", "parents", "chunks", "tombstoned", "embed_errors")]
+print("|".join(str(f) for f in fields + [bool(run["error"])]))
+' "$1"
+}
+runs_finished() {
+  DURABLE_OK="$(recorded_run "$DURABLE_OK_ID")" || return 1
+  DURABLE_MISSING="$(recorded_run "$DURABLE_MISSING_ID")" || return 1
+  case "${DURABLE_OK%%|*} ${DURABLE_MISSING%%|*}" in
+    *queued* | *running*) return 1 ;;
+  esac
+}
+RUNS_REPO="$(fixture_dir "$RUNS_RUN_ID")"
+DURABLE_OK_ID="$(start_git_run "$RUNS_REPO")" || fail "POST /ingestion/git/run over $RUNS_REPO failed"
+DURABLE_RUN_IDS="'$DURABLE_OK_ID'"
+DURABLE_MISSING_ID="$(start_git_run "$RUNS_REPO-missing")" || fail "POST /ingestion/git/run over $RUNS_REPO-missing failed"
+DURABLE_RUN_IDS="$DURABLE_RUN_IDS, '$DURABLE_MISSING_ID'"
+DURABLE_OK=""
+DURABLE_MISSING=""
+wait_until "$SMOKE_INGEST_TIMEOUT_SECONDS" runs_finished \
+  || fail "the HTTP runs did not finish within ${SMOKE_INGEST_TIMEOUT_SECONDS}s: $DURABLE_OK_ID=${DURABLE_OK:-unlisted} $DURABLE_MISSING_ID=${DURABLE_MISSING:-unlisted}"
+IFS='|' read -r OK_STATUS OK_PARENTS OK_CHUNKS _ <<<"$DURABLE_OK"
+[ "$OK_STATUS" = succeeded ] && [[ "$OK_PARENTS" =~ ^[1-9][0-9]*$ ]] && [[ "$OK_CHUNKS" =~ ^[1-9][0-9]*$ ]] \
+  || fail "run $DURABLE_OK_ID over $RUNS_REPO ended as $DURABLE_OK (want succeeded with parents and chunks)"
+[ "${DURABLE_MISSING%%|*}" = failed ] && [ "${DURABLE_MISSING##*|}" = True ] \
+  || fail "run $DURABLE_MISSING_ID over a missing path ended as $DURABLE_MISSING (want failed with an error)"
+pass "run $DURABLE_OK_ID succeeded (parents=$OK_PARENTS chunks=$OK_CHUNKS); run $DURABLE_MISSING_ID over a missing path failed with an error"
+
+say "Durable run history: the runs survive an ingestion restart"
+"${COMPOSE[@]}" up -d --wait --no-deps --force-recreate ingestion || fail "could not restart ingestion"
+INGESTION_ON_STUB=0
+wait_until 60 sh -c "curl -fsS '$INGESTION_URL/readyz' >/dev/null 2>&1" \
+  || fail "ingestion /readyz is not ready within 60s of the restart"
+AFTER_OK="$(recorded_run "$DURABLE_OK_ID")" \
+  || fail "after the restart GET /ingestion/runs/recent no longer lists $DURABLE_OK_ID"
+AFTER_MISSING="$(recorded_run "$DURABLE_MISSING_ID")" \
+  || fail "after the restart GET /ingestion/runs/recent no longer lists $DURABLE_MISSING_ID"
+[ "$AFTER_OK" = "$DURABLE_OK" ] || fail "after the restart run $DURABLE_OK_ID reads $AFTER_OK (was $DURABLE_OK)"
+[ "$AFTER_MISSING" = "$DURABLE_MISSING" ] \
+  || fail "after the restart run $DURABLE_MISSING_ID reads $AFTER_MISSING (was $DURABLE_MISSING)"
+pass "ingestion recreated and ready; /ingestion/runs/recent still lists both runs with their status and counts ($AFTER_OK)"
+
+say "Durable run history: GET /ingestion/runs pages with next_before"
+PAGE_ONE="$(acurl -fsS "$PIPELINE_URL/ingestion/runs?limit=1")" || fail "GET /ingestion/runs?limit=1 failed"
+NEXT_BEFORE="$(printf '%s' "$PAGE_ONE" | python3 -c '
+import json, sys
+page = json.load(sys.stdin)
+assert len(page["runs"]) == 1 and page["next_before"], page
+print(page["next_before"])
+')" || fail "GET /ingestion/runs?limit=1 did not return one run and a next_before: $PAGE_ONE"
+PAGE_TWO="$(acurl -fsS -G "$PIPELINE_URL/ingestion/runs" \
+  --data-urlencode limit=1 --data-urlencode "before=$NEXT_BEFORE")" \
+  || fail "GET /ingestion/runs?limit=1&before=<next_before> failed"
+python3 -c '
+import json, sys
+one, two = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+assert len(two["runs"]) == 1, two
+assert two["runs"][0]["run_id"] != one["runs"][0]["run_id"], (one, two)
+' "$PAGE_ONE" "$PAGE_TWO" || fail "the page after next_before is wrong: $PAGE_TWO"
+psql_value "DELETE FROM opencg.ingestion_run WHERE run_id IN ($DURABLE_RUN_IDS)" >/dev/null \
+  || fail "could not delete the smoke's ingestion_run rows"
+DURABLE_RUN_IDS=""
+pass "limit=1 returns one run and a next_before, and the next page holds an older run; the smoke's two run rows are deleted"
+
 if [ "$SMOKE_OBS" = "1" ]; then
   say "Observability: Tempo ready"
   wait_until "$SMOKE_OBS_WAIT_SECONDS" sh -c "curl -fsS '$TEMPO_URL/ready' >/dev/null 2>&1" \
@@ -2071,7 +2502,7 @@ if [ "$SMOKE_OBS" = "1" ]; then
   pass "Alertmanager is ready"
 
   say "Observability: Prometheus targets up"
-  PROM_JOBS="pipeline ingestion mcp-server projector otel-collector loki alertmanager"
+  PROM_JOBS="pipeline ingestion mcp-server projector otel-collector loki alertmanager enrichment-worker"
   targets_up() {
     # shellcheck disable=SC2086
     TARGETS_DOWN="$(prom_targets_down "$PROMETHEUS_URL" $PROM_JOBS)"

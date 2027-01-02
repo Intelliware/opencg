@@ -312,7 +312,7 @@ When `retrieval.basics.entitle_backfill` is on (the default), hybrid retrieval M
 
 ### Requirement: API action authorization
 
-Every pipeline route other than `/healthz`, `/readyz` and `/metrics` SHALL map to exactly one action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`) and MUST be authorized by the `opencg.admin` policy before its handler runs. A deny MUST return `403` with `code = "forbidden"` and the policy's reason, without performing the action.
+Every pipeline route other than `/healthz`, `/readyz` and `/metrics` SHALL map to exactly one action (`retrieve`, `search.vector`, `audit.read`, `audit.search`, `audit.legal_hold`, `audit.replay`, `entity.read`, `entity.tombstone`, `graph.read`, `graph.write`, `vocab.write`, `ingestion.read`, `ingestion.run`, `feedback.submit`) and MUST be authorized by the `opencg.admin` policy before its handler runs. A deny MUST return `403` with `code = "forbidden"` and the policy's reason, without performing the action.
 
 #### Scenario: Reader cannot edit the graph
 
@@ -327,12 +327,12 @@ Every pipeline route other than `/healthz`, `/readyz` and `/metrics` SHALL map t
 
 #### Scenario: Audit routes have their own actions
 
-- **WHEN** a client calls `GET /audit/search` or `POST /audit/{audit_id}/legal-hold`
-- **THEN** the pipeline asks the `opencg.admin` policy for `audit.search` or `audit.legal_hold` respectively, not `audit.read`
+- **WHEN** a client calls `GET /audit/search`, `POST /audit/{audit_id}/legal-hold` or `POST /audit/{audit_id}/replay`
+- **THEN** the pipeline asks the `opencg.admin` policy for `audit.search`, `audit.legal_hold` or `audit.replay` respectively, not `audit.read`
 
 ### Requirement: Default action permissions
 
-The default `opencg.admin` policy SHALL grant `reader` the actions `retrieve`, `search.vector` and every `*.read` action, and MUST grant `admin` every action. Any action the policy does not know MUST be denied.
+The default `opencg.admin` policy SHALL grant `reader` the actions `retrieve`, `search.vector`, `feedback.submit` and every `*.read` action, and MUST grant `admin` every action. Any action the policy does not know MUST be denied.
 
 #### Scenario: Reader can browse
 
@@ -343,6 +343,11 @@ The default `opencg.admin` policy SHALL grant `reader` the actions `retrieve`, `
 
 - **WHEN** a principal with roles `["admin"]` calls `DELETE /entities/{id}` for a current-run entity
 - **THEN** the entity is tombstoned
+
+#### Scenario: Reader can rate a retrieval
+
+- **WHEN** a principal with roles `["reader"]` posts valid feedback on their own retrieval
+- **THEN** the policy allows `feedback.submit` and the response is `200`
 
 ### Requirement: Entitlement on entity routes
 
@@ -379,12 +384,17 @@ The default `opencg.admin` policy SHALL grant `reader` the actions `retrieve`, `
 
 ### Requirement: Readiness requires the current schema
 
-The pipeline's and the ingestion service's `/readyz` SHALL respond `503` when Postgres lacks a table or column that a later init script adds (`060_audit_cost.sql`, `070_access_audit.sql`), naming the missing objects and the script to apply.
+The pipeline's and the ingestion service's `/readyz` SHALL respond `503` when Postgres lacks a table or column that a later init script adds (`060_audit_cost.sql`, `070_access_audit.sql`, `118_audit_replay.sql`), naming the missing objects and the script to apply. Both services share one list, so both wait on `118_audit_replay.sql`.
 
 #### Scenario: Unapplied init script makes the service unready
 
 - **WHEN** an existing volume has `opencg.access_audit_log` but no `opencg.audit_log.auth_method` column
 - **THEN** the pipeline's `/readyz` responds `503` naming `opencg.audit_log.auth_method` and `070_access_audit.sql`
+
+#### Scenario: Missing replay tables make both services unready
+
+- **WHEN** an existing volume lacks `opencg.context_text`
+- **THEN** the pipeline's and the ingestion service's `/readyz` respond `503` naming `opencg.context_text` and `118_audit_replay.sql`
 
 ### Requirement: Keyword retrieval over chunks with English text search
 
@@ -599,3 +609,142 @@ The pipeline's and the ingestion service's `/readyz` SHALL respond `503` when `o
 
 - **WHEN** the description is empty after trimming, longer than 300 characters, or contains a newline
 - **THEN** the response is 422 with `code = "invalid_arguments"`
+
+### Requirement: Replay token accounting
+
+The embedding call of an audit replay in `rerun` mode SHALL be counted on `opencg_tokens_total{stage="audit_replay"}` and on the existing `opencg_cost_usd_total` (or `opencg_cost_unpriced_tokens_total` when unpriced), which keep their labels and gain no `stage`, with an OTel span `pipeline.audit_replay`, and MUST NOT be counted under `hybrid_retrieval`. Each replay SHALL increment `opencg_audit_replays_total{mode,outcome}`.
+
+#### Scenario: A rerun is counted as a replay
+
+- **WHEN** an admin reruns an audit row
+- **THEN** `opencg_tokens_total{stage="audit_replay",direction="in"}` increases by the embedding call's `tokens_in`
+- **AND** `opencg_tokens_total{stage="hybrid_retrieval"}` does not change
+- **AND** `opencg_audit_replays_total{mode="rerun"}` increases by 1
+
+### Requirement: Retrieval explanation for in-process callers
+
+The retrieval stage SHALL return an explanation alongside its result when an in-process caller asks for one. The explanation MUST NOT be part of the `POST /retrieve` response or the MCP tool result, and MUST NOT be placed in a model's context. Explaining MUST NOT change the result: the fragments, their order and their scores are the same with or without it.
+
+#### Scenario: Explanation matches the result
+
+- **WHEN** an in-process caller retrieves the same request twice, once asking for an explanation
+- **THEN** both results contain the same fragments in the same order with the same scores
+- **AND** the explanation's final ranks are 1 to n in that order
+
+#### Scenario: Not exposed to clients or models
+
+- **WHEN** a client calls `POST /retrieve` or the MCP `retrieve_for_context` tool
+- **THEN** the response contains no explanation field
+
+### Requirement: Per-fragment explanation
+
+For each returned fragment the explanation SHALL give its rank and score in the dense leg and in the keyword leg (or that the leg didn't return it), its fused score and final rank, its rerank score when rerank is enabled, whether it replaced a superseded version, and the tokens it counted against the budget.
+
+#### Scenario: Leg ranks are reported
+
+- **WHEN** a fragment is the 2nd dense hit and the 1st keyword hit
+- **THEN** its explanation reports dense rank 2 with its similarity and keyword rank 1 with its keyword score
+
+#### Scenario: A fragment found by one leg only
+
+- **WHEN** a fragment is returned by the keyword leg and not by the dense leg
+- **THEN** its explanation says the dense leg didn't return it
+
+### Requirement: Retrieval funnel
+
+The explanation SHALL give a funnel for the request: the candidates from each leg, the candidates after fusion, those removed as superseded, those cut for the token budget with their titles, and those returned.
+
+#### Scenario: Budget cuts are named
+
+- **WHEN** two entitled candidates are cut because the token budget is full
+- **THEN** the funnel counts two cut for budget and lists their titles
+
+### Requirement: Explanations reveal nothing about hidden rows
+
+Every rank, count and title in an explanation SHALL be computed over the candidates the caller may read, so no part of it depends on rows hidden from the caller. Only when the caller is allowed `audit.search` MUST the funnel also report how many candidates entitlement removed.
+
+#### Scenario: A reader's ranks skip hidden candidates
+
+- **WHEN** a principal with roles `["reader"]` retrieves, and the dense leg's 1st hit is a confidential chunk the reader can't see
+- **THEN** the reader's explanation gives the first visible dense hit rank 1
+- **AND** the funnel's counts match those for a catalogue without the confidential chunk
+
+#### Scenario: Admins see the entitlement step
+
+- **WHEN** a principal allowed `audit.search` retrieves, and entitlement removes three candidates
+- **THEN** the funnel reports three removed by entitlement
+
+#### Scenario: Readers don't see the entitlement step
+
+- **WHEN** a principal with roles `["reader"]` retrieves
+- **THEN** the funnel has no entitlement count
+
+### Requirement: Feedback endpoint bound to the caller's retrieval
+
+`POST /feedback` SHALL accept `correlation_id`, `rating`, optional `notes`, `entity_ids` and `channel`. It MUST find the latest `ok` retrieval audit row with that correlation ID, the caller's tenant and principal, newer than `usage.feedback.max_age_hours`. Omitted `entity_ids` means the row's `final_entity_ids`.
+
+#### Scenario: Valid feedback is recorded
+
+- **WHEN** a reader rates the fragments of their own retrieval from an hour ago
+- **THEN** the response is `200` with `feedback_id` and `rated_entity_ids`
+- **AND** one `usage_feedback` row per rated entity is written with the audit row's ID
+
+### Requirement: Feedback cannot reach beyond the rater's fragments
+
+`POST /feedback` MUST answer `404 retrieval_not_found` alike for a missing, another principal's, another tenant's or an expired correlation ID, and MUST answer `422 entity_not_in_retrieval` when any rated entity is not in the row's `final_entity_ids`, writing nothing in either case.
+
+#### Scenario: Rating a candidate that entitlement dropped
+
+- **WHEN** a reader's retrieval had a `confidential:legal` candidate denied, and the reader rates that entity ID with the retrieval's correlation ID
+- **THEN** the response is `422 entity_not_in_retrieval` and no row is written
+
+#### Scenario: Another principal's correlation ID
+
+- **WHEN** `bob` posts feedback with the correlation ID of `alice`'s retrieval
+- **THEN** the response is `404 retrieval_not_found`, the same as for an unknown ID
+
+### Requirement: Feedback is not readable through the API
+
+No pipeline route or MCP tool SHALL return stored ratings, notes or usage scores. Feedback MUST NOT be written to `opencg.audit_log`.
+
+#### Scenario: Audit reads hold no feedback
+
+- **WHEN** a reader calls `GET /audit/{id}` for a retrieval that was later rated with notes
+- **THEN** the response contains no rating and no note text
+
+### Requirement: Optional usage boost on entitled candidates
+
+When `retrieval.usage_boost.enabled` is true, retrieval SHALL multiply each entitled candidate's score by `1 + weight × (2 × usage − 1)`, where `usage` is its `usage_score` row's score, then stably re-sort, after entitlement and any rerank and before compression and assembly. It MUST NOT read scores for candidates entitlement denied. The default MUST be `false`.
+
+#### Scenario: Off by default
+
+- **WHEN** usage scores exist and `retrieval.usage_boost` is not configured
+- **THEN** retrieval returns the same fragments in the same order as without the scores
+
+#### Scenario: Boost reorders entitled fragments
+
+- **WHEN** the boost is on with `weight = 0.2`, and two entitled candidates score 1.00 and 0.95 with usage scores 0.3125 and 0.6875
+- **THEN** their boosted scores are 0.925 and about 1.021, and the second comes first
+
+#### Scenario: Hidden documents have no effect
+
+- **WHEN** the boost is on and a candidate the caller may not read has a high usage score
+- **THEN** the caller's fragments and their order are the same as if that candidate had no score
+
+### Requirement: Usage boost failures and telemetry
+
+The boost stage MUST make no model call. It SHALL record `usage_boosted` on the retrieval span. A score read error MUST be logged and counted, and the retrieval MUST continue with the unboosted order.
+
+#### Scenario: Score table unavailable
+
+- **WHEN** the boost is on and the `usage_score` query fails
+- **THEN** the retrieval returns `200` with the unboosted order and the error is counted
+
+### Requirement: Feedback and usage boost metrics
+
+The shared metrics module SHALL define `opencg_feedback_total{rating,outcome}`, incremented once per submission with `outcome` in `ok`, `not_found`, `not_in_retrieval`, `invalid`, `error`, and `opencg_retrieval_usage_boosted_total{outcome}`, incremented per candidate with `boosted` or `unscored` and once per failed score read with `error`.
+
+#### Scenario: Errors land on their own series
+
+- **WHEN** a feedback insert fails and, in another request, the boost's score read fails
+- **THEN** `opencg_feedback_total{outcome="error"}` and `opencg_retrieval_usage_boosted_total{outcome="error"}` each increment once

@@ -2,8 +2,9 @@ import type { Meta, StoryObj } from "@storybook/react";
 
 import { AgentRunner } from "./AgentRunner";
 import { AGENT_EVENTS } from "./fixtures-agent";
+import { MODELS } from "./fixtures-sandbox";
 
-const meta: Meta<typeof AgentRunner> = { title: "Admin/AgentRunner", component: AgentRunner };
+const meta: Meta<typeof AgentRunner> = { title: "Admin/AgentRunner", component: AgentRunner, args: { initialModels: MODELS } };
 export default meta;
 type Story = StoryObj<typeof AgentRunner>;
 

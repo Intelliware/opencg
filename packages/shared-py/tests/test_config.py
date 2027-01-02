@@ -1121,3 +1121,138 @@ def test_graph_communities_env_overrides(monkeypatch):
     c = load_config().graph.communities
     assert c.every_minutes == 0
     assert c.summaries.enabled is True
+
+
+# --- providers.chat_models (add-chat-model-selection) ---
+
+
+_CATALOGUE = (
+    "providers:\n"
+    "  chat:\n"
+    "    provider: ollama-cloud\n"
+    "    base_url: https://ollama.com\n"
+    "    model: gemma4:31b\n"
+    "  chat_models:\n"
+    "    gemma_cloud:\n"
+    "      label: Gemma 4 31B (Ollama Cloud)\n"
+    "      provider: ollama-cloud\n"
+    "      base_url: https://ollama.com\n"
+    "      model: gemma4:31b\n"
+    "      default: true\n"
+    "    qwen_local:\n"
+    "      provider: ollama\n"
+    "      base_url: http://ollama:11434\n"
+    "      model: qwen3:14b\n"
+    "      tenants: [default]\n"
+)
+
+
+def _catalogue(tmp_path, extra: str = "", body: str = _CATALOGUE):
+    cfg_file = tmp_path / "opencg.yaml"
+    cfg_file.write_text(body + extra)
+    return load_config(cfg_file)
+
+
+def test_chat_models_default_to_empty(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENCG_CONFIG", raising=False)
+    assert load_config(tmp_path / "missing.yaml").providers.chat_models == {}
+
+
+def test_chat_models_keep_configuration_order_and_label_resolution(tmp_path):
+    entries = _catalogue(tmp_path).providers.chat_models
+    assert list(entries) == ["gemma_cloud", "qwen_local"]
+    assert entries["gemma_cloud"].display_label() == "Gemma 4 31B (Ollama Cloud)"
+    assert entries["qwen_local"].display_label() == "qwen3:14b"
+    assert entries["qwen_local"].offered_to("default")
+    assert not entries["qwen_local"].offered_to("acme")
+    assert entries["gemma_cloud"].offered_to("acme")
+
+
+def test_chat_models_ollama_label_at_ollama_com_resolves_to_cloud(tmp_path):
+    body = _CATALOGUE.replace(
+        "provider: ollama-cloud\n      base_url", "provider: ollama\n      base_url"
+    )
+    assert _catalogue(tmp_path, body=body).providers.chat_models["gemma_cloud"].provider == (
+        "ollama-cloud"
+    )
+
+
+def test_chat_model_key_from_the_environment_per_entry(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT_MODELS__GEMMA_CLOUD__API_KEY", "key-for-gemma")
+    entries = _catalogue(tmp_path).providers.chat_models
+    assert entries["gemma_cloud"].api_key == "key-for-gemma"
+    assert entries["qwen_local"].api_key is None
+
+
+@pytest.mark.parametrize("bad_id", ["Gemma", "gemma-cloud", "gemma.cloud", "gemma cloud"])
+def test_chat_model_id_must_be_lowercase_digits_underscores(tmp_path, bad_id):
+    body = _CATALOGUE.replace("    qwen_local:", f'    "{bad_id}":')
+    with pytest.raises(ValidationError, match="lowercase letters, digits and underscores"):
+        _catalogue(tmp_path, body=body)
+
+
+def test_conflicting_defaults_for_one_tenant_are_refused_naming_both(tmp_path):
+    body = _CATALOGUE.replace(
+        "      tenants: [default]\n", "      tenants: [default]\n      default: true\n"
+    )
+    with pytest.raises(ValidationError, match="'gemma_cloud' and 'qwen_local'"):
+        _catalogue(tmp_path, body=body)
+
+
+def test_defaults_for_disjoint_tenants_are_allowed(tmp_path):
+    body = _CATALOGUE.replace(
+        "      default: true\n    qwen_local:",
+        "      default: true\n      tenants: [acme]\n    qwen_local:",
+    ).replace("      tenants: [default]\n", "      tenants: [default]\n      default: true\n")
+    assert set(_catalogue(tmp_path, body=body).providers.chat_models) == {
+        "gemma_cloud",
+        "qwen_local",
+    }
+
+
+def test_chat_model_accepts_adapter_and_configured_capabilities(tmp_path):
+    body = _CATALOGUE + (
+        "    hosted:\n"
+        "      provider: openai\n"
+        "      base_url: https://api.example.invalid\n"
+        "      model: some-model\n"
+        "      adapter: openai-compatible\n"
+        "      capabilities: [tools]\n"
+    )
+    hosted = _catalogue(tmp_path, body=body).providers.chat_models["hosted"]
+    assert (hosted.adapter, hosted.capabilities) == ("openai-compatible", ["tools"])
+
+
+def test_chat_model_adapter_must_serve_chat(tmp_path):
+    body = _CATALOGUE + (
+        "    reranky:\n      base_url: http://x\n      model: m\n      adapter: rerank-api\n"
+    )
+    with pytest.raises(ValidationError, match="can't serve chat"):
+        _catalogue(tmp_path, body=body)
+
+
+def _env_entry(monkeypatch, model_id: str, **fields):
+    for key, value in {
+        "provider": "ollama",
+        "base_url": "http://x:11434",
+        "model": model_id,
+        **fields,
+    }.items():
+        monkeypatch.setenv(
+            f"OPENCG__PROVIDERS__CHAT_MODELS__{model_id.upper()}__{key.upper()}", value
+        )
+
+
+def test_env_only_chat_models_are_sorted_by_id(tmp_path, monkeypatch):
+    for model_id in ("zeta", "alpha", "mid"):
+        _env_entry(monkeypatch, model_id)
+    entries = load_config(tmp_path / "missing.yaml").providers.chat_models
+    assert list(entries) == ["alpha", "mid", "zeta"]
+
+
+def test_env_chat_models_follow_the_files_and_keep_a_touched_entrys_place(tmp_path, monkeypatch):
+    _env_entry(monkeypatch, "aaa_env")
+    monkeypatch.setenv("OPENCG__PROVIDERS__CHAT_MODELS__QWEN_LOCAL__LABEL", "Touched")
+    entries = _catalogue(tmp_path).providers.chat_models
+    assert list(entries) == ["gemma_cloud", "qwen_local", "aaa_env"]
+    assert entries["qwen_local"].label == "Touched"

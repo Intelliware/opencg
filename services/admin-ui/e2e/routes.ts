@@ -22,7 +22,7 @@ export interface GateRoute {
   path: (ids: DetailIds) => string;
 }
 
-/** One of the run's entities and an audit record of the run's own, for the two detail routes. */
+/** One of the run's entities, an audit record and a concept of the run's own, for the detail routes. */
 export async function detailIds(pipeline: Pipeline, run: Run, purpose: string): Promise<DetailIds> {
   const entityId = (await pipeline.runEntities(run.prefix))[0].entity_id;
   const correlationId = `${run.id}-${purpose}`;
@@ -35,12 +35,17 @@ export async function detailIds(pipeline: Pipeline, run: Run, purpose: string): 
 
 const fixed = (path: string): GateRoute => ({ key: path, path: () => path });
 
+/** A phrase every fixture copy's README holds, so the vector page has results to check. */
+export const VECTOR_FIXTURE_QUERY = "amber-context protocol";
+
 /** All the routes, each graph tab, the five ontology views, `/help`, and the connect page's longest snippets. */
 export const GATE_ROUTES: readonly GateRoute[] = [
   fixed("/"),
   fixed("/graph"),
   fixed("/graph?tab=concepts"),
+  { key: "/graph?tab=concepts&concept=[id]", path: ({ conceptId }) => `/graph?tab=concepts&concept=${conceptId}` },
   fixed("/graph?tab=candidates"),
+  fixed("/graph?tab=candidates&page=2"),
   fixed("/graph?tab=vocabulary"),
   fixed("/ontology"),
   { key: "/ontology?kind=[id]", path: ({ kindId }) => `/ontology?kind=${kindId}` },
@@ -48,6 +53,7 @@ export const GATE_ROUTES: readonly GateRoute[] = [
   { key: "/ontology/kinds/[id]", path: ({ kindId }) => `/ontology/kinds/${kindId}` },
   { key: "/ontology/concepts/[id]", path: ({ conceptId }) => `/ontology/concepts/${conceptId}` },
   fixed("/vectors"),
+  { key: "/vectors?q=[fixture query]", path: () => `/vectors?q=${encodeURIComponent(VECTOR_FIXTURE_QUERY)}` },
   fixed("/entities"),
   { key: "/entities/[id]", path: ({ entityId }) => `/entities/${entityId}` },
   fixed("/queries"),
@@ -62,6 +68,7 @@ export const GATE_ROUTES: readonly GateRoute[] = [
 
 export const DESKTOP = { width: 1440, height: 900 };
 export const PHONE = { width: 360, height: 740 };
+export const PHONE_390 = { width: 390, height: 844 };
 
 export interface ThemedPage {
   page: Page;

@@ -43,10 +43,11 @@ from opencg_pipeline import admin_routes, audit_routes, feedback_routes, securit
 from opencg_pipeline.graph import community_routes, ontology_routes, ossie_routes
 from opencg_pipeline.graph import lookup_routes as graph_lookup_routes
 from opencg_pipeline.graph import routes as graph_routes
-from opencg_pipeline.providers import ChatProvider, EmbeddingProvider, OllamaChat, Reranker
-from opencg_pipeline.registry import build_chat, build_embeddings, build_intent, build_reranker
+from opencg_pipeline.providers import ChatProvider, EmbeddingProvider, Reranker
+from opencg_pipeline.registry import build_embeddings, build_intent, build_reranker
 from opencg_pipeline.sandbox import routes as sandbox_routes
 from opencg_pipeline.sandbox.limits import SandboxLimiter, ValkeyLimitStore
+from opencg_pipeline.sandbox.models import build_catalogue
 from opencg_pipeline.sandbox.valkey import Valkey
 from opencg_pipeline.stages import (
     assemble,
@@ -154,9 +155,8 @@ async def lifespan(app: FastAPI):
     app.state.authenticator = authenticator
     app.state.opa = opa
     app.state.audit_pool = audit._pool_required()
-    sandbox_chat, sandbox_think = await build_sandbox_chat(cfg)
-    app.state.sandbox_chat = sandbox_chat
-    app.state.sandbox_think = sandbox_think
+    sandbox_models = await build_catalogue(cfg)
+    app.state.sandbox_models = sandbox_models
     limit_store = ValkeyLimitStore(Valkey(cfg.valkey.url))
     app.state.sandbox_limiter = SandboxLimiter(
         limit_store, turns_per_hour=cfg.sandbox.turns_per_hour
@@ -173,8 +173,7 @@ async def lifespan(app: FastAPI):
         partition_task.cancel()
         with suppress(asyncio.CancelledError):
             await partition_task
-        if sandbox_chat is not None:
-            await sandbox_chat.close()
+        await sandbox_models.close()
         await limit_store.close()
         await catalog.close()
         await audit.close()
@@ -189,24 +188,6 @@ async def lifespan(app: FastAPI):
         await projector_client.aclose()
         await authenticator.close()
         await opa.close()
-
-
-async def build_sandbox_chat(cfg: openCGConfig) -> tuple[OllamaChat | None, bool]:
-    """The answer sandbox's chat client from `providers.chat`, and whether to request
-    reasoning text. None when the sandbox is off or no chat provider is configured."""
-    endpoint = cfg.endpoint_for("chat")
-    if not cfg.sandbox.enabled or not sandbox_routes.chat_configured(endpoint):
-        log.info("answer sandbox unavailable: disabled or no chat provider configured")
-        return None, False
-    chat = build_chat(endpoint)
-    if not isinstance(chat, OllamaChat):
-        # Tool calling is built on Ollama's /api/chat; other adapters can't serve it yet.
-        log.info("answer sandbox unavailable: providers.chat adapter has no tool-calling support")
-        if chat is not None:
-            await chat.close()
-        return None, False
-    think = "thinking" in await chat.capabilities()
-    return chat, think
 
 
 app = FastAPI(

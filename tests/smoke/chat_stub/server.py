@@ -10,6 +10,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 _lock = threading.Lock()
 _stats = {"requests": 0}
+# The two models the smoke catalogue offers (add-chat-model-selection). Both answer
+# identically; the per-model count in /stats shows which one a request reached.
+MODELS = ("smoke-chat", "smoke-chat-alt")
+_by_model: dict[str, int] = {}
 
 
 def build_content(user_text: str) -> str:
@@ -239,10 +243,38 @@ def build_understanding(user_text: str) -> str:
     )
 
 
+def build_inference(user_text: str) -> str:
+    """One cross-chunk relation for the relationship-inference prompt (add-background-enrichment).
+
+    Both ends are copied from the prompt's concept list, and the relation is one
+    the extraction reply never makes, so the edge is new and the job's own.
+    """
+    catalogue = re.search(r"^- (Smoke catalogue [A-Za-z0-9_-]+)", user_text, re.M)
+    context = re.search(r"^- (Context windows [A-Za-z0-9_-]+)", user_text, re.M)
+    relations = []
+    if catalogue and context:
+        relations.append(
+            {
+                "from": catalogue.group(1),
+                "relation": "depends_on",
+                "to": context.group(1),
+                "evidence_span": "The openCG catalogue keeps context windows small.",
+                "confidence": 0.95,
+            }
+        )
+    return json.dumps({"relations": relations})
+
+
 def is_understanding_request(messages: list[dict]) -> bool:
     return any(
         m.get("role") == "system" and '{"understanding"' in (m.get("content") or "")
         for m in messages
+    )
+
+
+def is_inference_request(messages: list[dict]) -> bool:
+    return any(
+        m.get("role") == "system" and '{"relations"' in (m.get("content") or "") for m in messages
     )
 
 
@@ -262,12 +294,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/stats":
             with _lock:
                 count = _stats["requests"]
-            self._json(200, {"chat_requests": count})
+            self._json(200, {"chat_requests": count, "by_model": dict(_by_model)})
             return
         self._json(404, {"error": "not found"})
 
     def do_POST(self) -> None:
         if self.path == "/api/show":
+            length = int(self.headers.get("content-length", "0"))
+            shown = json.loads(self.rfile.read(length) or b"{}")
+            name = shown.get("model") or shown.get("name")
+            if name not in MODELS:
+                self._json(404, {"error": f"model '{name}' not found"})
+                return
             self._json(200, {"capabilities": ["completion", "tools"]})
             return
         if self.path != "/api/chat":
@@ -284,26 +322,32 @@ class Handler(BaseHTTPRequestHandler):
             ),
             "",
         )
+        model = request.get("model", "smoke-chat")
+        if model not in MODELS:
+            self._json(404, {"error": f"model '{model}' not found"})
+            return
         with _lock:
             _stats["requests"] += 1
+            _by_model[model] = _by_model.get(model, 0) + 1
+        if is_understanding_request(messages):
+            content = build_understanding(user_text)
+        elif is_induction_request(messages):
+            content = build_induction(user_text)
+        elif is_classification_request(messages):
+            content = json.dumps({"assignments": []})
+        elif is_inference_request(messages):
+            content = build_inference(user_text)
+        else:
+            content = build_content(user_text)
         message = (
             agent_message(request)
             or sandbox_message(request)
-            or {
-                "role": "assistant",
-                "content": build_understanding(user_text)
-                if is_understanding_request(messages)
-                else build_induction(user_text)
-                if is_induction_request(messages)
-                else json.dumps({"assignments": []})
-                if is_classification_request(messages)
-                else build_content(user_text),
-            }
+            or {"role": "assistant", "content": content}
         )
         self._json(
             200,
             {
-                "model": request.get("model", "smoke-chat"),
+                "model": model,
                 "message": message,
                 "done": True,
                 "prompt_eval_count": 17,

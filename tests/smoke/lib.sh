@@ -1,3 +1,7 @@
+# shellcheck shell=bash disable=SC1091,SC2016
+# (SC2016: the single-quoted `sh -c` and `python3 -c` bodies expand their own
+# variables in the container or in Python, never in this shell.)
+#
 # Shared helpers for tests/smoke/run.sh and tests/smoke/fixture.sh. Source it;
 # don't execute it. Sets ROOT and COMPOSE.
 #

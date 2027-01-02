@@ -2,7 +2,7 @@
 
 import { Check, Copy, Eye } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { SandboxEvent } from "@opencg/shared";
+import type { SandboxEvent, SandboxModel } from "@opencg/shared";
 
 import { AgentReport } from "@/components/AgentReport";
 import { AgentRunForm, DEFAULT_AGENTS, type AgentExample, type AgentSpec } from "@/components/AgentRunForm";
@@ -18,6 +18,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { agentFailure, agentView, conceptOfLabel, contextUse, gatheredContext, type AgentRunView } from "@/lib/agent";
 import { summarizeCost } from "@/lib/cost";
 import { readSandboxStream, retryAfterSeconds, traceJson } from "@/lib/sandbox";
+import { useSandboxModels } from "@/lib/sandbox-models";
 import { useCopy } from "@/lib/use-copy";
 
 type Tab = "gathered" | "steps" | "navigation" | "context";
@@ -29,7 +30,8 @@ const isNarrow = () => typeof window !== "undefined" && !window.matchMedia("(min
 const NO_GRAPH = { nodes: [], edges: [], omitted_nodes: 0, omitted_edges: 0 };
 
 /** The Agent page: the run on the left, the inspector on the right (add-agent-sandbox D9). */
-export function AgentRunner({ examples, initialEvents, initialStatus }: { examples?: readonly AgentExample[]; initialEvents?: SandboxEvent[]; initialStatus?: Status }) {
+export function AgentRunner({ examples, initialEvents, initialStatus, initialModels }: { examples?: readonly AgentExample[]; initialEvents?: SandboxEvent[]; initialStatus?: Status; initialModels?: readonly SandboxModel[] }) {
+  const { models, modelId, setModelId } = useSandboxModels(initialModels);
   const [goal, setGoal] = useState("");
   const [input, setInput] = useState("");
   const [events, setEvents] = useState<SandboxEvent[]>(initialEvents ?? []);
@@ -71,7 +73,7 @@ export function AgentRunner({ examples, initialEvents, initialStatus }: { exampl
       const response = await fetch("/api/proxy/sandbox/agent", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ goal: text, input: input.trim() ? input : null, agents: agents.filter((a) => a.name.trim()).map((a) => ({ name: a.name.trim(), description: a.description.trim() })) }),
+        body: JSON.stringify({ goal: text, input: input.trim() ? input : null, ...(modelId ? { model: modelId } : {}), agents: agents.filter((a) => a.name.trim()).map((a) => ({ name: a.name.trim(), description: a.description.trim() })) }),
         signal: controller.signal,
       });
       if (!response.ok || !response.body) {
@@ -99,7 +101,7 @@ export function AgentRunner({ examples, initialEvents, initialStatus }: { exampl
     } finally {
       abort.current = null;
     }
-  }, [goal, input, agents]);
+  }, [goal, input, agents, modelId]);
 
   const cite = (label: string, kind: "fragment" | "node") => {
     if (kind === "fragment") {
@@ -181,6 +183,9 @@ export function AgentRunner({ examples, initialEvents, initialStatus }: { exampl
           agents={agents}
           onAgentsChange={setAgents}
           examples={examples}
+          models={models}
+          modelId={modelId}
+          onModelChange={setModelId}
         />
         {failure ? <SandboxStates kind={failure.kind} retryAfterSeconds={failure.retryAfter} message={failure.message} subject="run" /> : null}
         {view.error && !failure ? <SandboxStates kind="provider_error" message={view.error.message} subject="run" /> : null}
@@ -190,7 +195,7 @@ export function AgentRunner({ examples, initialEvents, initialStatus }: { exampl
             {`Stopped by you after ${view.steps.length} step${view.steps.length === 1 ? "" : "s"}. The steps so far are in the inspector.`}
           </p>
         ) : null}
-        {view.report ? <AgentReport report={view.report} onCite={cite} known={known} /> : null}
+        {view.report ? <AgentReport report={view.report} onCite={cite} known={known} modelLabel={view.modelLabel} /> : null}
         {events.length ? (
           <>
             <Footer view={view} trace={traceJson(events)} />

@@ -3,7 +3,8 @@
 `guard` is an app-wide dependency. For each request it:
 1. leaves `/healthz`, `/readyz` and `/metrics` open;
 2. authenticates (`request.state.auth`), or responds 401;
-3. maps the route to exactly one action (`ROUTE_ACTIONS`) and asks OPA;
+3. maps the route to exactly one action (`ROUTE_ACTIONS`) and asks OPA (an `ANY_OF_ACTIONS`
+   action asks about each of its actions and allows on the first allow);
 4. on deny writes an `access_audit_log` row and responds 403 `forbidden`;
 5. on allow of a state-changing action, makes an access audit row pending. Code
    that writes the action to Postgres (graph audit, tombstone) inserts it in the
@@ -55,10 +56,19 @@ STATE_CHANGING = frozenset(
     }
 )
 
+# A route action that is allowed when OPA allows any one of these actions
+# (add-chat-model-selection D11). The route keeps one bounded action name for metrics and
+# audit rows; OPA is asked about each listed action in turn and never about the name itself.
+ANY_OF_ACTIONS: dict[str, tuple[str, ...]] = {
+    "sandbox.models": ("sandbox.chat", "sandbox.agent"),
+}
+
 # (method, route template) -> action. A route missing here fails
 # tests/test_security.py::test_every_route_has_an_action.
 ROUTE_ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/retrieve"): "retrieve",
+    # Allowed to a caller holding `sandbox.chat` or `sandbox.agent`: see ANY_OF_ACTIONS.
+    ("GET", "/sandbox/models"): "sandbox.models",
     ("POST", "/sandbox/chat"): "sandbox.chat",
     ("POST", "/sandbox/agent"): "sandbox.agent",
     ("GET", "/audit/recent"): "audit.read",
@@ -331,12 +341,15 @@ def make_guard(
         opa: OpaClient = request.app.state.opa
         resource = _resource(request)
         try:
-            decision = await opa.decide(
-                identity=auth.identity,
-                auth_method=auth.auth_method,
-                action=action,
-                resource=resource,
-            )
+            for asked in ANY_OF_ACTIONS.get(action, (action,)):
+                decision = await opa.decide(
+                    identity=auth.identity,
+                    auth_method=auth.auth_method,
+                    action=asked,
+                    resource=resource,
+                )
+                if decision.allow:
+                    break
         except PolicyUnavailable as exc:
             log.warning("policy unavailable for %s: %s", action, exc)
             if action == "retrieve":

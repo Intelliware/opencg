@@ -98,4 +98,13 @@ test.describe("as bob (reader)", () => {
     await page.getByRole("tab", { name: "Navigation" }).click();
     await expect(page.getByRole("complementary", { name: "Inspector" }).getByText(/confidential/i)).toHaveCount(0);
   });
+
+  test("a reader chooses the non-default model and sees its label on the plan", async ({ page }) => {
+    await page.goto("/agent");
+    const picker = page.getByLabel("Model");
+    await expect(picker).toHaveValue("smoke_chat");
+    await picker.selectOption("smoke_alt");
+    await runAgent(page);
+    await expect(page.getByTestId("report-model")).toHaveText("Model: Smoke chat (alt)");
+  });
 });

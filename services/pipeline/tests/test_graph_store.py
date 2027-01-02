@@ -251,6 +251,7 @@ async def test_load_entitlement_inputs_uses_two_queries():
     assert "ed.tenant = $1" in evidence_sql and "e.tenant = $1" in evidence_sql
     assert "cs.tenant = c.tenant" in concept_sql and "e.tenant = c.tenant" in concept_sql
     assert "ev.span" in evidence_sql and "heading_path" in evidence_sql
+    assert "AS chunk_index" in evidence_sql
     assert "p.classification AS parent_classification" in evidence_sql
     assert "p.tenant = c.tenant" in concept_sql and "p.tenant = $1" in evidence_sql
     # A concept with no sources still has a head (it exists, and is hidden).
@@ -295,7 +296,38 @@ async def test_list_edges_reads_a_window():
     )
     sql, args = conn.calls[0]
     assert "OFFSET" not in sql and "array_agg" not in sql
+    assert "ORDER BY e.confidence DESC" in sql
     assert args == ("default", "candidate", 500)
+
+
+@pytest.mark.asyncio
+async def test_list_edges_narrows_to_a_document_and_reads_the_newest():
+    conn = _Conn([], fetch_rows=[[]])
+    await _store(conn).list_edges(
+        tenant="default",
+        state="candidate",
+        relationship_type="mentions",
+        document_id=C1,
+        newest_first=True,
+        scan_limit=500,
+    )
+    sql, args = conn.calls[0]
+    assert "en.entity_id = $4::uuid OR en.parent_entity_id = $4::uuid" in sql
+    assert "ORDER BY e.created_at DESC" in sql
+    assert args == ("default", "candidate", "mentions", C1, 500)
+
+
+@pytest.mark.asyncio
+async def test_list_edges_with_a_malformed_document_id_matches_nothing():
+    conn = _Conn([])
+    rows = await _store(conn).list_edges(
+        tenant="default",
+        state=None,
+        relationship_type=None,
+        document_id="not-a-uuid",
+        scan_limit=500,
+    )
+    assert rows == [] and conn.calls == []
 
 
 @pytest.mark.asyncio

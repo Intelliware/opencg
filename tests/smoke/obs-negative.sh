@@ -11,6 +11,7 @@
 #   OBS_NEGATIVE_DRY_RUN=1          print cases and exit 0 without touching Docker
 #   OBS_NEGATIVE_SMOKE_CMD="..."    replace `make smoke-obs`
 #   OBS_NEGATIVE_RESTORE_CMD="..."  replace the clean compose restore
+# shellcheck disable=SC2031 # restore_stack's subshell sources lib.sh, which sets ROOT to the same path
 set -euo pipefail
 
 ROOT="${OPENCG_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
@@ -69,6 +70,7 @@ fi
 
 RESTORED=0
 ACTIVE_PID=""
+# shellcheck disable=SC2329 # run by the EXIT trap
 restore_stack() {
   local status=$?
   if [ -n "$ACTIVE_PID" ]; then
@@ -92,9 +94,10 @@ restore_stack() {
       SMOKE_OBS=1
       # shellcheck source=tests/smoke/lib.sh
       source "$ROOT/tests/smoke/lib.sh"
-      "${COMPOSE[@]}" up -d --wait otel-collector prometheus
+      # The services too: the loki-log-export-off case changes their environment.
+      "${COMPOSE[@]}" up -d --wait otel-collector prometheus pipeline ingestion mcp-server admin-ui
     ) </dev/null; then
-      printf '✗ failed to restore otel-collector and prometheus\n' >&2
+      printf '✗ failed to restore the collector, Prometheus and the openCG services\n' >&2
       status=1
     fi
   fi
